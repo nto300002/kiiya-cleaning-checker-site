@@ -4,7 +4,7 @@ import { taskActionLabel } from "../lib/task-action-label";
 import HomeTutorial from "./home-tutorial";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { RefreshCcw } from "lucide-react";
-import { bedmakingExceptionValid, activeTasks, assignUnassignedTasks, bedmakingLabel, extraBedRequired, invalidateChangedTaskTargets, missingForReport, workElapsedMinutes, formatElapsedMinutes, renameStaff, roomCheckKeys, targetRooms as taskTargetRooms, ROOM_CODES, TASKS, todayJst, updateRoomOccupancy, type RoomCode, type RoomType, type TaskId, type WorkData } from "@/lib/domain";
+import { bedmakingExceptionValid, activeTasks, assignUnassignedTasks, bedmakingLabel, extraBedRequired, invalidateChangedTaskTargets, missingForReport, workElapsedMinutes, formatElapsedMinutes, renameLeadName, renameStaff, roomCheckKeys, targetRooms as taskTargetRooms, ROOM_CODES, TASKS, todayJst, updateRoomOccupancy, type RoomCode, type RoomType, type TaskId, type WorkData } from "@/lib/domain";
 import ChatworkProductionSettings from "@/app/chatwork-production-settings";
 import StaffDirectory from "@/app/staff-directory";
 import GuestCountPicker from "@/app/guest-count-picker";
@@ -13,7 +13,7 @@ import ReportDeliveryHistory from "@/app/report-delivery-history";
 import { ReportConfirmActions } from "@/app/report-confirm-actions";
 import { ensureCandidateForReport } from "@/lib/report-candidate-client";
 
-type Me = { id: string; email: string; name: string; active: boolean; role: "normal" | "field" | null; appAdmin: boolean; manageChatwork: boolean };
+type Me = { id: string; email: string; name: string; staffRevision?: string; active: boolean; role: "normal" | "field" | null; appAdmin: boolean; manageChatwork: boolean };
 type DeliveryStatus = { setupRequired: boolean; setupReason: string; sourceDisplayName: string | null; roomName: string | null; deliveryEnabled: boolean; verificationReady?: boolean };
 type Detail = { id: string; day: string; ownerId: string; revision: number; status: string; hasChangesSinceReport: boolean; data: WorkData; images: { id: string; file_name: string }[]; reports: { id: string; sequence: number; body: string; status: string }[] };
 type Candidate = {id:string;body:string;format:'markdown'|'pdf'|'legacy';imageIds:string[];workRevision:number;stale:boolean;confirmed:boolean;trial?:{jobId:string;permitId:string;roomName:string;status:string;permitValid:boolean;prepared:boolean;expiresAt:number;permitStatus:string}};
@@ -61,6 +61,7 @@ export default function CleaningApp({ signOutPath }: { signOutPath: string }) {
   const [format, setFormat] = useState<"pdf" | "markdown">("markdown"), [staffCount, setStaffCount] = useState(1);
   const [bulkAssignee, setBulkAssignee] = useState("");
   const [newDayStaff, setNewDayStaff] = useState<string[]>([""]);
+  const [leadNameInput, setLeadNameInput] = useState("");
   const [backHintOpen, setBackHintOpen] = useState(false);
   const [restorePosition, setRestorePosition] = useState<{ id: string; tab: Tab; y: number } | null>(null);
   const [modal, setModal] = useState<"" | "defect" | "time" | "confirm" | "report-edit" | "reset">(""), [modalTask, setModalTask] = useState<TaskId>("bedmaking"), [modalRoom, setModalRoom] = useState<RoomCode>("203"), [modalItem, setModalItem] = useState("adult_slippers"), [modalStart, setModalStart] = useState(""), [modalEnd, setModalEnd] = useState("");
@@ -76,6 +77,7 @@ export default function CleaningApp({ signOutPath }: { signOutPath: string }) {
   const [masterTutorialStep, setMasterTutorialStep] = useState(0);
   const canEdit = !!me?.active && !!selected && selected.ownerId === me.id;
   const [today, setToday] = useState(todayJst());
+  const canEditLeadName = !!me?.active && (!selected ? true : canEdit && selected.day === today && !draft?.leadNameLocked);
   const nowTime = () => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date());
   const displayStart = (value: string) => value ? new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(value)) : "--:--";
   const drumRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -113,6 +115,10 @@ export default function CleaningApp({ signOutPath }: { signOutPath: string }) {
     }, 30_000);
     return () => window.clearInterval(timer);
   }, [today, dirty, conflict, busy, reportEdited]);
+  useEffect(() => {
+    if (selected && draft) setLeadNameInput(draft.leadName);
+    else if (me) setLeadNameInput(me.name);
+  }, [selected?.id, selected?.data.leadName, me?.name]);
   useEffect(() => {
     if (!me) return;
     try{for(let i=sessionStorage.length-1;i>=0;i--){const key=sessionStorage.key(i);if(key?.startsWith('kiiya-report-request-')){try{const v=JSON.parse(sessionStorage.getItem(key)||'');if(v.actorId!==me.id||!Number.isFinite(v.createdAt)||Date.now()-v.createdAt>86400000)sessionStorage.removeItem(key)}catch{sessionStorage.removeItem(key)}}}}catch{}
@@ -201,17 +207,74 @@ export default function CleaningApp({ signOutPath }: { signOutPath: string }) {
       setTab(value.ownerId !== me?.id ? "archiveDetail" : value.day !== today ? "archiveDetail" : destination || (!value.data.startedAt ? "today" : localPending || !value.reports.length || value.hasChangesSinceReport ? "checks" : "result"));
     } catch (e: any) { setMessage(e.message); }
   }
-  async function create() {
+  async function syncOwnDisplayName(nextName: string): Promise<boolean> {
+    if (!me) return false;
+    const trimmed = nextName.trim();
+    if (!trimmed || trimmed.length > 80 || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+      setErrorMessage("担当職員名は1〜80文字で入力してください");
+      return false;
+    }
+    if (trimmed === me.name) return true;
+    try {
+      const updated = await call<{ id: string; displayName: string; staffRevision: string }>(
+        `users/${encodeURIComponent(me.id)}/display-name`,
+        { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: trimmed, expectedStaffRevision: me.staffRevision }) }
+      );
+      setMe(current => current ? { ...current, name: updated.displayName, staffRevision: updated.staffRevision } : current);
+      return true;
+    } catch (e: any) {
+      setErrorMessage(e.message || "表示名を変更できませんでした");
+      call<Me>("me").then(setMe).catch(() => {});
+      return false;
+    }
+  }
+  async function create(leadNameOverride?: string) {
     setBusy(true);
     try {
       let value = await call<Detail>("works", jsonBody({ day: today }));
       const names = newDayStaff.map(name => name.trim()).filter(Boolean);
-      if (!value.data.startedAt && !value.data.staffNames.some(Boolean) && names.length) {
-        value = await call<Detail>("works/" + value.id, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ revision: value.revision, data: { ...value.data, staffNames: names } }) });
+      const needsStaff = !value.data.startedAt && !value.data.staffNames.some(Boolean) && names.length > 0;
+      const needsLead = !!leadNameOverride && !value.data.leadNameLocked && value.data.leadName !== leadNameOverride;
+      if (needsStaff || needsLead) {
+        value = await call<Detail>("works/" + value.id, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ revision: value.revision, data: { ...value.data, ...(needsStaff ? { staffNames: names } : {}), ...(needsLead ? { leadName: leadNameOverride, leadNameLocked: true } : {}) } }) });
       }
       const started = value.data.startedAt ? value : await call<Detail>("works/" + value.id + "/start", jsonBody({ revision: value.revision }));
       setItems(await call<Summary[]>("works")); await open(started.id, "scope");
     } catch (e: any) { setMessage(e.message); } finally { setBusy(false); }
+  }
+  async function proceedFromToday() {
+    if (!me?.active || busy) return;
+    if (!selected) {
+      const trimmed = leadNameInput.trim();
+      setBusy(true);
+      const ok = await syncOwnDisplayName(trimmed);
+      if (!ok) { setBusy(false); return; }
+      await create(trimmed);
+      return;
+    }
+    if (!canEdit || !draft) return;
+    if (canEditLeadName) {
+      const trimmed = leadNameInput.trim();
+      setBusy(true);
+      const ok = await syncOwnDisplayName(trimmed);
+      if (!ok) { setBusy(false); return; }
+      setBusy(false);
+      mutate(d => { renameLeadName(d, trimmed); d.leadNameLocked = true; });
+      const saved = await save();
+      if (!saved) return;
+      if (!saved.data.startedAt) {
+        try {
+          const started = await call<Detail>("works/" + saved.id + "/start", jsonBody({ revision: saved.revision }));
+          selectedRef.current = started; draftRef.current = clone(started.data);
+          setSelected(started); setDraft(draftRef.current); setTab("scope"); setMessage(""); window.scrollTo(0, 0);
+        } catch (e: any) { setErrorMessage(e.message); }
+      } else {
+        setTab("scope"); window.scrollTo(0, 0);
+      }
+      return;
+    }
+    if (selected.data.startedAt) await next("scope");
+    else await start();
   }
   async function save(): Promise<Detail | null> {
     if (uploadingRef.current) return null;
@@ -485,7 +548,7 @@ export default function CleaningApp({ signOutPath }: { signOutPath: string }) {
   const steps = ["作業開始", "清掃範囲", "清掃チェック", "報告内容"];
   let footer: React.ReactNode = null;
   if (me?.active) {
-    if (tab === "today") footer = button(selected?.data.startedAt ? "清掃範囲へ進む →" : "作業を開始する →", () => { if (selected?.data.startedAt) void next("scope"); else if (selected) start(); else create(); }, "primary", busy || (!!selected && !canEdit));
+    if (tab === "today") footer = button(selected?.data.startedAt ? "清掃範囲へ進む →" : "作業を開始する →", () => { void proceedFromToday(); }, "primary", busy || (!!selected && !canEdit));
     if (tab === "scope") footer = <>{button("戻る", () => { void next("today"); }, "secondary", busy)}{button("清掃範囲を決定", () => { void next("checks"); }, "primary", busy || !canEdit)}</>;
     if (tab === "checks") {
       const unfilled = draft ? missingForReport(draft).length : 0;
@@ -507,8 +570,8 @@ export default function CleaningApp({ signOutPath }: { signOutPath: string }) {
         {!me && <div className="select-card">サインインを確認しています…</div>}
         {me && !me.active && <div className="select-card"><h2>利用登録が必要です</h2><p>本人確認後、下の登録用IDを開発者に伝えてください。登録が完了するまでは作業内容を閲覧できません。</p><div className="registration-id"><span>登録用ID</span><code>{me.id}</code>{button("IDをコピー", async () => { try { await navigator.clipboard.writeText(me.id); setMessage("登録用IDをコピーしました"); } catch { setMessage("コピーできませんでした。IDを選択してコピーしてください"); } }, "outline compact")}</div></div>}
         {me?.active && <>
-{tab === "today" && <><div className="date-card"><div><small>作業日</small><strong>{selected?.day || today}</strong></div><div><small>開始予定 / 実開始</small><strong>9:55 / {displayStart(draft?.startedAt || "")}</strong></div></div><section className="section"><h2>作業する人</h2><p className="section-copy">参加するスタッフと職員を入力します。作業開始時刻は全体で1回記録し、各清掃作業は同時進行できます。</p>{selected && draft ? <>{field("スタッフ人数", <select disabled={readOnly} value={staffCount} onChange={e => { const n = Number(e.target.value); setStaffCount(n); mutate(d => { d.staffNames = Array.from({ length: n }, (_, i) => d.staffNames[i] || ""); }); }}>{[1,2,3,4,5].map(n => <option key={n} value={n}>{n}人</option>)}</select>)}<div className="stack">{Array.from({ length: staffCount }, (_, i) => field(`スタッフ ${i+1}`, <input key={i} value={draft.staffNames[i] || ""} placeholder="氏名を入力" disabled={readOnly} onFocus={e => { staffNameBeforeEdit.current[i] = e.currentTarget.value; }} onChange={e => { const value = e.target.value; mutate(d => { d.staffNames[i] = value; }); }} onBlur={e => { const before = staffNameBeforeEdit.current[i]; const value = e.currentTarget.value; delete staffNameBeforeEdit.current[i]; if (before !== undefined && before !== value) mutate(d => { renameStaff(d, i, value, before); }); }}/>))}</div>{field("本日の担当職員", <input value={draft.leadName} readOnly title="担当職員は作成者に固定"/>)}<p className="tiny">担当職員は作成者に固定されます。</p>{items.filter(x => x.day === today && x.id !== selected.id).map(item => <button key={item.id} className="archive-row" onClick={() => open(item.id)}><span><small>{item.day}</small><strong>他職員の作業</strong><em>{statusLabel(item.status)}</em></span><span>→</span></button>)}</> : <>{field("スタッフ人数", <select value={staffCount} onChange={e => { const n = Number(e.target.value); setStaffCount(n); setNewDayStaff(names => Array.from({length:n}, (_,i) => names[i] || "")); }}>{[1,2,3,4,5].map(n => <option key={n} value={n}>{n}人</option>)}</select>)}<div className="stack">{Array.from({length:staffCount}, (_,i) => <div key={i}>{field(`スタッフ ${i+1}`, <input value={newDayStaff[i] || ""} placeholder="氏名を入力" onChange={e => { const value = e.target.value; setNewDayStaff(names => { const next = [...names]; next[i] = value; return next; }); }}/>)}</div>)}</div>{field("本日の担当職員", <input value={me.name} readOnly title="担当職員は作成者に固定"/>)}<p className="tiny">担当職員は作成者に固定されます。</p>{items.filter(x => x.day === today && x.owner_id !== me.id).map(item => <button key={item.id} className="archive-row" onClick={() => open(item.id)}><span><small>{item.day}</small><strong>他職員の作業</strong><em>{statusLabel(item.status)}</em></span><span>→</span></button>)}</>}</section><div className="secondary-links chatwork-settings-link">{button("設定・記録アーカイブ・Chatwork連携", showSettings, "text")}{showConnectionNotice(delivery) && <span className="chatwork-link-callout" role="status">{connectionMessage(delivery)}</span>}</div></>}
-        {tab === "scope" && draft && <div className="section inline-setup"><section className="section"><h2>作業する人</h2>{field("スタッフ人数", <select disabled={readOnly} value={staffCount} onChange={e => { const n = Number(e.target.value); setStaffCount(n); mutate(d => { d.staffNames = Array.from({ length: n }, (_, i) => d.staffNames[i] || ""); }); }}>{[1,2,3,4,5].map(n => <option key={n} value={n}>{n}人</option>)}</select>)}<div className="stack">{Array.from({ length: staffCount }, (_, i) => field(`スタッフ ${i+1}`, <input key={i} value={draft.staffNames[i] || ""} placeholder="氏名を入力" disabled={readOnly} onFocus={e => { staffNameBeforeEdit.current[i] = e.currentTarget.value; }} onChange={e => { const value = e.target.value; mutate(d => { d.staffNames[i] = value; }); }} onBlur={e => { const before = staffNameBeforeEdit.current[i]; const value = e.currentTarget.value; delete staffNameBeforeEdit.current[i]; if (before !== undefined && before !== value) mutate(d => { renameStaff(d, i, value, before); }); }}/>))}</div>{field("本日の担当職員", <input value={draft.leadName} readOnly title="担当職員は作成者に固定"/>)}</section><p className="lead-copy">客室と清掃対象を選びます。初期値はトイレ2箇所・シャワー3箇所です。</p><section className="section"><div className="section-title"><h2>客室</h2>{badge(`${draft.roomCodes.length}室`, "soft")}</div><div className="stack">{ROOM_CODES.map(code => { const room = draft.rooms[code]; const meta = roomMeta[code]; const capacity = meta?.capacity || 5; const total = room.adults + room.children; return <div className="select-card" key={code}><label className="select-head"><input type="checkbox" disabled={readOnly} checked={draft.roomCodes.includes(code)} onChange={e => mutate(d => { d.roomCodes = e.target.checked ? [...d.roomCodes, code].sort() : d.roomCodes.filter(x => x !== code); })}/><span className="select-card-title">{code}号室</span><span className="meta">定員{capacity}名</span></label><div className="bed-label">{meta?.beds || ""}</div>{draft.roomCodes.includes(code) && <div className="room-stay"><div className="number-pair"><GuestCountPicker roomCode={code} label="大人" value={room.adults} max={capacity} disabled={readOnly} onChange={value => mutate(d => { updateRoomOccupancy(d, code, value, d.rooms[code].children); })}/><GuestCountPicker roomCode={code} label="子ども" value={room.children} max={capacity} disabled={readOnly} onChange={value => mutate(d => { updateRoomOccupancy(d, code, d.rooms[code].adults, value); })}/></div>{field("作業種別", <select value={room.type} disabled={readOnly} onChange={e => mutate(d => { d.rooms[code].type = e.target.value as RoomType; delete d.roomAnswers[code]; if(d.bedmakingExceptions) delete d.bedmakingExceptions[code]; })}>{Object.entries(typeLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select>)}{total === 0 && <div className="no-stay-notice" role="status"><strong>宿泊なし</strong><small>大人・子どもがともに0人のため、宿泊なしとして扱います。</small></div>}{(code === "204" || code === "206") && total > 0 && <div className="subnote">EXベッド：{extraBedRequired(code, room) ? "使用あり" : "使用なし"}（宿泊人数から自動判定）</div>}{total !== 0 && <div className={`subnote ${total < 0 || total > capacity ? "error" : ""}`}>{total >= 0 && total <= capacity ? `合計 ${total} 名 · 定員 ${capacity} 名` : `合計は0〜${capacity}名で入力してください`}</div>}</div>}</div>; })}</div></section><section className="section"><div className="section-title"><h2>トイレ・シャワー</h2><span className="tiny">本日の対象数</span></div>{drum("toiletTarget", "トイレ", 2)}{drum("showerTarget", "シャワー", 3)}</section><div className="info-strip">洗面台、ラウンジ、客室廊下、階段・玄関、洗面周り廊下は毎回対象です。</div></div>}
+{tab === "today" && <><div className="date-card"><div><small>作業日</small><strong>{selected?.day || today}</strong></div><div><small>開始予定 / 実開始</small><strong>9:55 / {displayStart(draft?.startedAt || "")}</strong></div></div><section className="section"><h2>作業する人</h2><p className="section-copy">参加するスタッフと職員を入力します。作業開始時刻は全体で1回記録し、各清掃作業は同時進行できます。</p>{selected && draft ? <>{field("スタッフ人数", <select disabled={readOnly} value={staffCount} onChange={e => { const n = Number(e.target.value); setStaffCount(n); mutate(d => { d.staffNames = Array.from({ length: n }, (_, i) => d.staffNames[i] || ""); }); }}>{[1,2,3,4,5].map(n => <option key={n} value={n}>{n}人</option>)}</select>)}<div className="stack">{Array.from({ length: staffCount }, (_, i) => field(`スタッフ ${i+1}`, <input key={i} value={draft.staffNames[i] || ""} placeholder="氏名を入力" disabled={readOnly} onFocus={e => { staffNameBeforeEdit.current[i] = e.currentTarget.value; }} onChange={e => { const value = e.target.value; mutate(d => { d.staffNames[i] = value; }); }} onBlur={e => { const before = staffNameBeforeEdit.current[i]; const value = e.currentTarget.value; delete staffNameBeforeEdit.current[i]; if (before !== undefined && before !== value) mutate(d => { renameStaff(d, i, value, before); }); }}/>))}</div>{field("本日の担当職員", canEditLeadName ? <input value={leadNameInput} maxLength={80} placeholder="氏名を入力" disabled={busy} onChange={e => setLeadNameInput(e.target.value)}/> : <input value={draft.leadName} readOnly title={draft.leadNameLocked ? "本日の担当職員名は確定済みです" : "担当職員は作成者に固定"}/>)}<p className="tiny">{canEditLeadName ? `※ 表示名を変更するとアカウントの表示名と本日の担当職員に反映されます。「${selected.data.startedAt ? "清掃範囲へ進む" : "作業を開始する"}」を押すと確定し、本日中は担当職員名を変更できなくなります。` : draft.leadNameLocked ? "本日の担当職員名は確定済みのため、本日中は変更できません。（入力をリセットすると再設定できます）" : "担当職員は作成者に固定されます。"}</p>{items.filter(x => x.day === today && x.id !== selected.id).map(item => <button key={item.id} className="archive-row" onClick={() => open(item.id)}><span><small>{item.day}</small><strong>他職員の作業</strong><em>{statusLabel(item.status)}</em></span><span>→</span></button>)}</> : <>{field("スタッフ人数", <select value={staffCount} onChange={e => { const n = Number(e.target.value); setStaffCount(n); setNewDayStaff(names => Array.from({length:n}, (_,i) => names[i] || "")); }}>{[1,2,3,4,5].map(n => <option key={n} value={n}>{n}人</option>)}</select>)}<div className="stack">{Array.from({length:staffCount}, (_,i) => <div key={i}>{field(`スタッフ ${i+1}`, <input value={newDayStaff[i] || ""} placeholder="氏名を入力" onChange={e => { const value = e.target.value; setNewDayStaff(names => { const next = [...names]; next[i] = value; return next; }); }}/>)}</div>)}</div>{field("本日の担当職員", <input value={leadNameInput} maxLength={80} placeholder="氏名を入力" disabled={busy} onChange={e => setLeadNameInput(e.target.value)}/>)}<p className="tiny">※ 表示名を変更するとアカウントの表示名と本日の担当職員に反映されます。「作業を開始する」を押すと確定し、本日中は担当職員名を変更できなくなります。</p>{items.filter(x => x.day === today && x.owner_id !== me.id).map(item => <button key={item.id} className="archive-row" onClick={() => open(item.id)}><span><small>{item.day}</small><strong>他職員の作業</strong><em>{statusLabel(item.status)}</em></span><span>→</span></button>)}</>}</section><div className="secondary-links chatwork-settings-link">{button("設定・記録アーカイブ・Chatwork連携", showSettings, "text")}{showConnectionNotice(delivery) && <span className="chatwork-link-callout" role="status">{connectionMessage(delivery)}</span>}</div></>}
+        {tab === "scope" && draft && <div className="section inline-setup"><section className="section"><h2>作業する人</h2>{field("スタッフ人数", <select disabled={readOnly} value={staffCount} onChange={e => { const n = Number(e.target.value); setStaffCount(n); mutate(d => { d.staffNames = Array.from({ length: n }, (_, i) => d.staffNames[i] || ""); }); }}>{[1,2,3,4,5].map(n => <option key={n} value={n}>{n}人</option>)}</select>)}<div className="stack">{Array.from({ length: staffCount }, (_, i) => field(`スタッフ ${i+1}`, <input key={i} value={draft.staffNames[i] || ""} placeholder="氏名を入力" disabled={readOnly} onFocus={e => { staffNameBeforeEdit.current[i] = e.currentTarget.value; }} onChange={e => { const value = e.target.value; mutate(d => { d.staffNames[i] = value; }); }} onBlur={e => { const before = staffNameBeforeEdit.current[i]; const value = e.currentTarget.value; delete staffNameBeforeEdit.current[i]; if (before !== undefined && before !== value) mutate(d => { renameStaff(d, i, value, before); }); }}/>))}</div>{field("本日の担当職員", <input value={draft.leadName} readOnly title="本日の担当職員名は確定済みです"/>)}<p className="tiny">本日の担当職員名は確定済みのため、本日中は変更できません。</p></section><p className="lead-copy">客室と清掃対象を選びます。初期値はトイレ2箇所・シャワー3箇所です。</p><section className="section"><div className="section-title"><h2>客室</h2>{badge(`${draft.roomCodes.length}室`, "soft")}</div><div className="stack">{ROOM_CODES.map(code => { const room = draft.rooms[code]; const meta = roomMeta[code]; const capacity = meta?.capacity || 5; const total = room.adults + room.children; return <div className="select-card" key={code}><label className="select-head"><input type="checkbox" disabled={readOnly} checked={draft.roomCodes.includes(code)} onChange={e => mutate(d => { d.roomCodes = e.target.checked ? [...d.roomCodes, code].sort() : d.roomCodes.filter(x => x !== code); })}/><span className="select-card-title">{code}号室</span><span className="meta">定員{capacity}名</span></label><div className="bed-label">{meta?.beds || ""}</div>{draft.roomCodes.includes(code) && <div className="room-stay"><div className="number-pair"><GuestCountPicker roomCode={code} label="大人" value={room.adults} max={capacity} disabled={readOnly} onChange={value => mutate(d => { updateRoomOccupancy(d, code, value, d.rooms[code].children); })}/><GuestCountPicker roomCode={code} label="子ども" value={room.children} max={capacity} disabled={readOnly} onChange={value => mutate(d => { updateRoomOccupancy(d, code, d.rooms[code].adults, value); })}/></div>{field("作業種別", <select value={room.type} disabled={readOnly} onChange={e => mutate(d => { d.rooms[code].type = e.target.value as RoomType; delete d.roomAnswers[code]; if(d.bedmakingExceptions) delete d.bedmakingExceptions[code]; })}>{Object.entries(typeLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select>)}{total === 0 && <div className="no-stay-notice" role="status"><strong>宿泊なし</strong><small>大人・子どもがともに0人のため、宿泊なしとして扱います。</small></div>}{(code === "204" || code === "206") && total > 0 && <div className="subnote">EXベッド：{extraBedRequired(code, room) ? "使用あり" : "使用なし"}（宿泊人数から自動判定）</div>}{total !== 0 && <div className={`subnote ${total < 0 || total > capacity ? "error" : ""}`}>{total >= 0 && total <= capacity ? `合計 ${total} 名 · 定員 ${capacity} 名` : `合計は0〜${capacity}名で入力してください`}</div>}</div>}</div>; })}</div></section><section className="section"><div className="section-title"><h2>トイレ・シャワー</h2><span className="tiny">本日の対象数</span></div>{drum("toiletTarget", "トイレ", 2)}{drum("showerTarget", "シャワー", 3)}</section><div className="info-strip">洗面台、ラウンジ、客室廊下、階段・玄関、洗面周り廊下は毎回対象です。</div></div>}
         {tab === "checks" && draft && <>
           {!!selected?.reports.length && (selected.hasChangesSinceReport || dirty) && <div className="notice mini"><strong>現在の編集は報告版に未反映です</strong><span>変更を確認して新版を作成してください。</span></div>}
           {missingForReport(draft).length > 0 && <details className="missing-list missing-top"><summary><strong>未完了 {missingForReport(draft).length}件</strong></summary><div className="missing-shortcuts">{[...new Set(missingForReport(draft))].map(label => <button type="button" key={label} onClick={() => jumpToMissing(label)}>{label} →</button>)}</div></details>}

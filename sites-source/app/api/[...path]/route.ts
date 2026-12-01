@@ -108,7 +108,7 @@ async function api(request: Request, path: string[]): Promise<Response> {
       await db().prepare("UPDATE staff_registration_requests SET email=?,last_seen_at=? WHERE id=? AND approved_at IS NULL")
         .bind(who.email, now, who.id).run();
     }
-    return reply({ ...who, name: row?.display_name || who.name, active: !!row?.active, role: row?.active ? row.role : null, appAdmin: !!row?.active && who.id === env.APP_ADMIN_USER_ID, manageChatwork: !!row?.active && row.role === "field" });
+    return reply({ ...who, name: row?.display_name || who.name, staffRevision: row ? String(row.staff_revision) : undefined, active: !!row?.active, role: row?.active ? row.role : null, appAdmin: !!row?.active && who.id === env.APP_ADMIN_USER_ID, manageChatwork: !!row?.active && row.role === "field" });
   }
   const user = await staff(request);
   if (path[0] === "users" && path.length === 1 && method === "GET") {
@@ -408,7 +408,7 @@ async function api(request: Request, path: string[]): Promise<Response> {
       const v = await body(request);
       if (row.day !== todayJst()) throw new ApiError(409, "本日以外の作業はリセットできません");
       if (v.revision !== row.revision) throw new ApiError(409, "更新番号が古くなっています。再読込してください");
-      const data = makeWork(parsed(row).leadName);
+      const data = makeWork(leadNameForNewWork(user.id, user.name, env.APP_ADMIN_USER_ID, env.APP_ADMIN_LEAD_NAME));
       if (!await resetWork(db(), {workId:id, actorId:user.id, day:todayJst(), revision:row.revision, nextJson:JSON.stringify(data), changeId:crypto.randomUUID(), now:new Date().toISOString()}))
         throw new ApiError(409, "報告候補や送信状態、または作業の更新を確認してください");
       return reply(await workDetail(id));
@@ -418,7 +418,8 @@ async function api(request: Request, path: string[]): Promise<Response> {
       const v = await body(request);
       if (v.revision !== row.revision) throw new ApiError(409, "更新番号が古くなっています");
       let next: WorkData;
-      try { next = cleanWork(v.data, parsed(row)); } catch (error) { throw new ApiError(400, error instanceof Error ? error.message : "作業内容が不正です"); }
+      const current = parsed(row);
+      try { next = cleanWork(v.data, current, { allowLeadNameUpdate: row.day === todayJst() && !current.leadNameLocked }); } catch (error) { throw new ApiError(400, error instanceof Error ? error.message : "作業内容が不正です"); }
       for (const imageId of next.imageIds) {
         const image = await db().prepare("SELECT id FROM images WHERE id=? AND work_id=?").bind(imageId, id).first();
         if (!image) throw new ApiError(400, "別の作業の画像は指定できません");
@@ -431,7 +432,7 @@ async function api(request: Request, path: string[]): Promise<Response> {
       const v = await body(request);
       if (v.revision !== row.revision) throw new ApiError(409, "更新番号が古くなっています");
       if (parsed(row).startedAt) return reply(await workDetail(id));
-      const next = parsed(row); next.startedAt = new Date().toISOString();
+      const next = parsed(row); next.startedAt = new Date().toISOString(); next.leadNameLocked = true;
       await updateWork(row, next, user);
       return reply(await workDetail(id));
     }
