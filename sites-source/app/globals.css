@@ -158,6 +158,15 @@
 .workflow-progress-track i{display:block;height:100%;background:#36745f;border-radius:99px}
 .back-control{display:flex;position:relative;min-width:0}
 .back-control>.button{flex:1;min-width:0;border-radius:10px 0 0 10px}
+.staff-name-combobox{position:relative;display:flex;align-items:center;width:100%}
+.staff-name-combobox input{padding-right:44px!important}
+.staff-name-toggle{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:36px;height:36px;display:grid;place-items:center;border:0;border-radius:8px;background:transparent;color:#40594f;font-size:11px;line-height:1}
+.staff-name-toggle:hover:not(:disabled){background:#eef3ec}
+.staff-name-menu{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:30;max-height:220px;overflow-y:auto;background:#fff;border:1px solid #cbd9cf;border-radius:10px;box-shadow:0 12px 32px rgba(18,59,54,.16);padding:4px}
+.staff-name-option{display:block;width:100%;padding:10px 12px;border:0;border-radius:7px;background:transparent;color:#18332f;text-align:left;font-size:14px;font-weight:600}
+.staff-name-option:hover,.staff-name-option:focus-visible{background:#e8eee7}
+.staff-name-option.selected{background:#e0f0e4;color:#205f45;font-weight:800}
+.staff-name-empty{padding:10px 12px;font-size:12px;color:#738679}
 .back-hint-toggle{flex:none;width:32px;border:0;border-left:1px solid #cfdbcf;border-radius:0 10px 10px 0;background:#e8eee7;color:#164038;font-size:11px;font-weight:800}
 .back-hint-toggle[aria-expanded="true"]{background:#d5e4d5}
 .back-hint{position:absolute;bottom:calc(100% + 10px);left:0;z-index:5;width:max-content;max-width:min(270px,calc(100vw - 40px));padding:10px 12px;border:1px solid #cbd9cf;border-radius:10px;background:#fff;color:#183b34;box-shadow:0 8px 24px rgba(18,59,54,.17);font-size:12px;font-weight:800;line-height:1.5}

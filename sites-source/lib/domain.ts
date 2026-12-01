@@ -273,6 +273,38 @@ export function workElapsedMinutes(data: WorkData): number | null {
 export function formatElapsedMinutes(n: number | null): string {
   return n === null ? '算出できません' : n >= 60 ? `${Math.floor(n / 60)}時間${n % 60}分` : `${n}分`;
 }
+export function extractStaffNameHistory(dataJsons: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of dataJsons) {
+    try {
+      const parsed = JSON.parse(raw) as { staffNames?: unknown };
+      if (!Array.isArray(parsed?.staffNames)) continue;
+      for (const item of parsed.staffNames) {
+        if (typeof item !== "string") continue;
+        const name = item.trim();
+        if (!name || seen.has(name)) continue;
+        seen.add(name);
+        result.push(name);
+      }
+    } catch {
+      continue;
+    }
+  }
+  return result;
+}
+export function roomAmenitySummary(code: RoomCode, room: Room): string {
+  const total = room.adults + room.children;
+  if (total <= 0) return "";
+  const parts: string[] = [];
+  if (room.adults > 0) parts.push(`大人用スリッパ ${room.adults}足`);
+  if (room.children > 0) parts.push(`子ども用スリッパ ${room.children}足`);
+  parts.push(`歯ブラシ ${total}本`);
+  if (room.type !== "stay_amenities_only" && room.type !== "arrival_amenities_only") parts.push(`枕 ${total}個`);
+  if (room.type === "stay_amenities_only") parts.push("メッセージカード");
+  const placement = room.type === "stay_amenities_only" ? "玄関靴箱" : room.type === "arrival_amenities_only" ? "室内" : "部屋";
+  return `・${code}号室：${parts.join(" ／ ")}（設置場所：${placement}）`;
+}
 export function reportBody(day: string, data: WorkData): string {
   const [year, month, date] = day.split("-").map(Number);
   const weekday = new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", weekday: "short" }).format(new Date(`${day}T00:00:00+09:00`));
@@ -294,6 +326,12 @@ export function reportBody(day: string, data: WorkData): string {
       const time = task.startedAt && task.finishedAt ? `${task.startedAt}〜${task.finishedAt}` : task.timeNote || "時刻未入力";
       lines.push(`● ${taskInfo.label}${target}`, `  ${task.assignees.join("、") || "担当未設定"}　${time}`);
       if (task.timeNote && task.startedAt && task.finishedAt) lines.push(`  ${task.timeNote}`);
+      if (taskInfo.id === "amenities") {
+        for (const code of rooms) {
+          const summary = roomAmenitySummary(code, data.rooms[code]);
+          if (summary) lines.push(`  ${summary}`);
+        }
+      }
       if (taskInfo.id === "showers") lines.push(`  清掃済み ${task.completedCount}箇所`);
     }
   }

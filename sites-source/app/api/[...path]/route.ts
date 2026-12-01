@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { getAuthenticatedUser } from "@/app/chatgpt-auth";
-import { cleanWork, initialMaster, makeWork, missingForReport, reportBody, todayJst, type WorkData } from "@/lib/domain";
+import { cleanWork, extractStaffNameHistory, initialMaster, makeWork, missingForReport, reportBody, todayJst, type WorkData } from "@/lib/domain";
 import { leadNameForNewWork } from "@/lib/lead-name";
 import { resetWork } from "@/lib/work-reset";
 import { publicDeliverySettings } from "@/lib/chatwork-production-store";
@@ -251,6 +251,10 @@ async function api(request: Request, path: string[]): Promise<Response> {
       if (!inserted.meta.changes) throw new ApiError(403, "現場職員だけが操作できます");
       return reply({ id, status: "PendingNotification", note: "Chatwork通知は未接続です。通知成功まで候補編集・適用は行いません" }, 201);
     }
+  }
+  if (path[0] === "staff-names" && path.length === 1 && method === "GET") {
+    const rows = await db().prepare("SELECT data_json FROM works WHERE owner_id=? ORDER BY day DESC, updated_at DESC LIMIT 200").bind(user.id).all<{ data_json: string }>();
+    return reply(extractStaffNameHistory(rows.results.map(r => r.data_json)));
   }
   if (path[0] === "works" && path.length === 1) {
     if (method === "GET") {
