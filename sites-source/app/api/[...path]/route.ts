@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { getAuthenticatedUser } from "@/app/chatgpt-auth";
 import { cleanWork, initialMaster, makeWork, missingForReport, reportBody, todayJst, type WorkData } from "@/lib/domain";
 import { leadNameForNewWork } from "@/lib/lead-name";
 import { resetWork } from "@/lib/work-reset";
@@ -27,14 +28,10 @@ async function body(request: Request): Promise<Record<string, any>> {
   if (!result || typeof result !== "object" || Array.isArray(result)) throw new ApiError(400, "入力が不正です");
   return result as Record<string, any>;
 }
-function identity(request: Request): { id: string; email: string; name: string } {
-  const id = request.headers.get("oai-authenticated-user-id");
-  const email = request.headers.get("oai-authenticated-user-email");
-  if (!id || !email) throw new ApiError(401, "サインインが必要です");
-  const encoded = request.headers.get("oai-authenticated-user-full-name");
-  let name = email;
-  if (encoded) { try { name = decodeURIComponent(encoded); } catch { /* email fallback */ } }
-  return { id, email, name };
+async function identity(): Promise<{ id: string; email: string; name: string }> {
+  const user = await getAuthenticatedUser();
+  if (!user) throw new ApiError(401, "サインインが必要です");
+  return { id: user.userId, email: user.email, name: user.displayName };
 }
 async function staffRow(who: { id: string; email: string; name: string }): Promise<any> {
   if (!await hasStaffAccess(db(), env.APP_STAFF_USER_IDS, who.id)) return null;
@@ -47,8 +44,8 @@ async function staffRow(who: { id: string; email: string; name: string }): Promi
     .bind(initialRole, who.id).run();
   return db().prepare("SELECT * FROM app_users WHERE id = ?").bind(who.id).first<any>();
 }
-async function staff(request: Request): Promise<User> {
-  const who = identity(request);
+async function staff(_request: Request): Promise<User> {
+  const who = await identity();
   const row = await staffRow(who);
   if (!row?.active) throw new ApiError(403, "このアカウントは利用できません");
   return { id: who.id, email: who.email, name: row.display_name, role: row.role };
@@ -102,7 +99,7 @@ async function workDetail(id: string): Promise<any> {
 async function api(request: Request, path: string[]): Promise<Response> {
   const method = request.method;
   if (path[0] === "me" && method === "GET") {
-    const who = identity(request);
+    const who = await identity();
     const row = await staffRow(who);
     if (!row) {
       const now = new Date().toISOString();
@@ -111,7 +108,7 @@ async function api(request: Request, path: string[]): Promise<Response> {
       await db().prepare("UPDATE staff_registration_requests SET email=?,last_seen_at=? WHERE id=? AND approved_at IS NULL")
         .bind(who.email, now, who.id).run();
     }
-    return reply({ ...who, name: row?.display_name || who.name, active: !!row?.active, role: row?.active ? row.role : null, appAdmin: !!row?.active && who.id === env.APP_ADMIN_USER_ID, manageChatwork: !!row?.active && row.role === "field" });
+    return reply({ ...who, name: row?.display_name || who.name, staffRevision: row ? String(row.staff_revision) : undefined, active: !!row?.active, role: row?.active ? row.role : null, appAdmin: !!row?.active && who.id === env.APP_ADMIN_USER_ID, manageChatwork: !!row?.active && row.role === "field" });
   }
   const user = await staff(request);
   if (path[0] === "users" && path.length === 1 && method === "GET") {
@@ -411,7 +408,7 @@ async function api(request: Request, path: string[]): Promise<Response> {
       const v = await body(request);
       if (row.day !== todayJst()) throw new ApiError(409, "本日以外の作業はリセットできません");
       if (v.revision !== row.revision) throw new ApiError(409, "更新番号が古くなっています。再読込してください");
-      const data = makeWork(parsed(row).leadName);
+      const data = makeWork(leadNameForNewWork(user.id, user.name, env.APP_ADMIN_USER_ID, env.APP_ADMIN_LEAD_NAME));
       if (!await resetWork(db(), {workId:id, actorId:user.id, day:todayJst(), revision:row.revision, nextJson:JSON.stringify(data), changeId:crypto.randomUUID(), now:new Date().toISOString()}))
         throw new ApiError(409, "報告候補や送信状態、または作業の更新を確認してください");
       return reply(await workDetail(id));
@@ -421,7 +418,8 @@ async function api(request: Request, path: string[]): Promise<Response> {
       const v = await body(request);
       if (v.revision !== row.revision) throw new ApiError(409, "更新番号が古くなっています");
       let next: WorkData;
-      try { next = cleanWork(v.data, parsed(row)); } catch (error) { throw new ApiError(400, error instanceof Error ? error.message : "作業内容が不正です"); }
+      const current = parsed(row);
+      try { next = cleanWork(v.data, current, { allowLeadNameUpdate: row.day === todayJst() && !current.leadNameLocked }); } catch (error) { throw new ApiError(400, error instanceof Error ? error.message : "作業内容が不正です"); }
       for (const imageId of next.imageIds) {
         const image = await db().prepare("SELECT id FROM images WHERE id=? AND work_id=?").bind(imageId, id).first();
         if (!image) throw new ApiError(400, "別の作業の画像は指定できません");
@@ -434,7 +432,7 @@ async function api(request: Request, path: string[]): Promise<Response> {
       const v = await body(request);
       if (v.revision !== row.revision) throw new ApiError(409, "更新番号が古くなっています");
       if (parsed(row).startedAt) return reply(await workDetail(id));
-      const next = parsed(row); next.startedAt = new Date().toISOString();
+      const next = parsed(row); next.startedAt = new Date().toISOString(); next.leadNameLocked = true;
       await updateWork(row, next, user);
       return reply(await workDetail(id));
     }

@@ -21,7 +21,7 @@ export type RoomAnswer = { type: RoomType; checks: Record<string, boolean>; fina
 export type Defect = { id: string; roomCode: RoomCode; itemCode: string; description: string; status: "open" | "resolved"; createdAt: string; resolvedAt?: string };
 export type BedmakingException = {reason: ''|'staff_shortage'|'other'; detail:string; action:''|'tomorrow'|'kiiya'|'tomorrow_asobe'|'kiiya_approved'};
 export type WorkData = {
-  staffNames: string[]; leadName: string; startedAt: string;
+  staffNames: string[]; leadName: string; leadNameLocked?: boolean; startedAt: string;
   roomCodes: RoomCode[]; rooms: Record<RoomCode, Room>;
   toiletTarget: number; showerTarget: number;
   tasks: Record<TaskId, TaskProgress>; roomAnswers: Partial<Record<RoomCode, RoomAnswer>>;
@@ -90,7 +90,7 @@ function str(value: unknown, max = 2000): string {
   if (typeof value !== "string" || value.length > max) throw new Error("入力文字列が不正です");
   return value.trim();
 }
-export function cleanWork(input: unknown, original?: WorkData): WorkData {
+export function cleanWork(input: unknown, original?: WorkData, options?: { allowLeadNameUpdate?: boolean }): WorkData {
   if (!input || typeof input !== "object") throw new Error("作業内容がありません");
   const v = input as Record<string, unknown>;
   const names = Array.isArray(v.staffNames) ? v.staffNames.map(x => str(x, 80)).filter(Boolean) : [];
@@ -166,7 +166,14 @@ export function cleanWork(input: unknown, original?: WorkData): WorkData {
     if(roomCodes.includes(code) && roomAnswers[code as RoomCode]?.checks.bedmaking) throw new Error('同じ客室のベッドメイクを完了と未実施の両方にできません');
     bedmakingExceptions[code as RoomCode]={reason:item.reason,detail,action:item.action};
   }
-  const work: WorkData = { staffNames: names, leadName: original ? original.leadName : str(v.leadName, 80), startedAt: original ? original.startedAt : str(v.startedAt ?? "", 40), roomCodes: roomCodes as RoomCode[], rooms,
+  const allowLeadUpdate = !!options?.allowLeadNameUpdate && !original?.leadNameLocked;
+  const requestedLeadName = typeof v.leadName === "string" ? str(v.leadName, 80) : "";
+  const leadName = original ? (allowLeadUpdate && requestedLeadName ? requestedLeadName : original.leadName) : str(v.leadName, 80);
+  const leadNameLocked = original ? Boolean(original.leadNameLocked || (allowLeadUpdate && v.leadNameLocked === true)) : Boolean(v.leadNameLocked);
+  if (original && leadName !== original.leadName && original.leadName && !names.includes(original.leadName)) {
+    for (const task of Object.values(tasks)) task.assignees = [...new Set(task.assignees.map(value => value === original.leadName ? leadName : value))];
+  }
+  const work: WorkData = { staffNames: names, leadName, ...(leadNameLocked ? { leadNameLocked: true } : {}), startedAt: original ? original.startedAt : str(v.startedAt ?? "", 40), roomCodes: roomCodes as RoomCode[], rooms,
     toiletTarget: int(v.toiletTarget, 0, 2), showerTarget: int(v.showerTarget, 0, 3), tasks, roomAnswers, defects,
     breakAnswer, breakStart, breakEnd, bedmakingExceptions, notes: str(v.notes ?? "", 5000), keyMemo: str(v.keyMemo ?? "", 2000), sheetMemo: str(v.sheetMemo ?? "", 2000), imageIds };
   if (original) invalidateChangedTaskTargets(original, work);
@@ -210,6 +217,13 @@ export function renameStaff(data: WorkData, index: number, name: string, previou
  const oldName = previousName.trim(), newName = name.trim();
  data.staffNames[index] = name;
  if (!oldName || !newName || oldName === newName || oldName === data.leadName || data.staffNames.some((value, i) => i !== index && value.trim() === oldName)) return;
+ for (const task of Object.values(data.tasks)) task.assignees = [...new Set(task.assignees.map(value => value === oldName ? newName : value))];
+}
+export function renameLeadName(data: WorkData, name: string): void {
+ const oldName = data.leadName.trim(), newName = name.trim();
+ if (!newName) return;
+ data.leadName = newName;
+ if (!oldName || oldName === newName || data.staffNames.some(value => value.trim() === oldName)) return;
  for (const task of Object.values(data.tasks)) task.assignees = [...new Set(task.assignees.map(value => value === oldName ? newName : value))];
 }
 export function assignUnassignedTasks(data: WorkData, name: string): void {
