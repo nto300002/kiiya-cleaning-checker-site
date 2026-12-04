@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { extractStaffNameHistory, makeWork, reportBody, roomAmenitySummary } from "../lib/domain.ts";
+import { cleanWork, extractStaffNameHistory, makeWork, missingForReport, renameStaff, reportBody, roomAmenitySummary, workElapsedMinutes } from "../lib/domain.ts";
 
 test("extractStaffNameHistoryは重複排除して新しい順のスタッフ履歴を返す", () => {
   const history = extractStaffNameHistory([
@@ -51,4 +51,28 @@ test("reportBodyは別枠の【アメニティセット】に各客室の配置�
     /【アメニティセット】\n・203号室：大人用スリッパ 2足 ／ 歯ブラシ 2本 ／ 枕 2個（設置場所：部屋）\n・204号室：大人用スリッパ 1足 ／ 子ども用スリッパ 1足 ／ 歯ブラシ 2本 ／ メッセージカード（設置場所：玄関靴箱）/
   );
   assert.doesNotMatch(body, /・205号室：/);
+});
+
+test("部屋ごとの作業時間（roomTasks）は任意入力で、入力時は作業時間算出とレポート【ユニット1（客室チェック）】に反映される", () => {
+  const work = makeWork("安田尚人");
+  work.staffNames = ["佐藤"];
+  work.startedAt = "2026-12-04T00:55:00.000Z";
+  work.roomCodes = ["203", "204"];
+  work.roomTasks = {
+    "203": { assignees: ["佐藤"], startedAt: "10:00", finishedAt: "10:30", completed: true },
+  };
+  work.tasks.corridor = { assignees: ["安田尚人"], startedAt: "10:20", finishedAt: "10:50", timeNote: "", completed: true, completedCount: 0 };
+
+  const saved = cleanWork(work);
+  assert.equal(workElapsedMinutes(saved), 50);
+  const body = reportBody("2026-12-04", saved);
+  assert.match(body, /【ユニット1（客室チェック）】\n● 203号室\n  佐藤　10:00〜10:30/);
+  assert.doesNotMatch(body, /● 204号室/);
+  assert(body.indexOf("【ユニット1（客室チェック）】") < body.indexOf("【ユニット1（共用部）】"));
+
+  renameStaff(saved, 0, "鈴木", "佐藤");
+  assert.deepEqual(saved.roomTasks?.["203"]?.assignees, ["鈴木"]);
+
+  saved.roomTasks!["204"] = { assignees: ["鈴木"], startedAt: "11:00", finishedAt: "10:30", completed: false };
+  assert.ok(missingForReport(cleanWork(saved)).includes("204号室の時刻"));
 });

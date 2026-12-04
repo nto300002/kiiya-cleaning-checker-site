@@ -17,6 +17,7 @@ export type RoomType = (typeof ROOM_TYPES)[number];
 export type TaskId = (typeof TASKS)[number]["id"];
 export type Room = { type: RoomType; adults: number; children: number; extraBedUsers: number };
 export type TaskProgress = { assignees: string[]; startedAt: string; finishedAt: string; timeNote: string; completed: boolean; completedCount: number; assigneeCustomized?: boolean; timeUnrecorded?: boolean };
+export type RoomTaskProgress = { assignees: string[]; startedAt: string; finishedAt: string; completed: boolean };
 export type RoomAnswer = { type: RoomType; checks: Record<string, boolean>; finalConfirmed: boolean };
 export type Defect = { id: string; roomCode: RoomCode; itemCode: string; description: string; status: "open" | "resolved"; createdAt: string; resolvedAt?: string };
 export type BedmakingException = {reason: ''|'staff_shortage'|'other'; detail:string; action:''|'tomorrow'|'kiiya'|'tomorrow_asobe'|'kiiya_approved'};
@@ -24,7 +25,7 @@ export type WorkData = {
   staffNames: string[]; leadName: string; leadNameLocked?: boolean; startedAt: string;
   roomCodes: RoomCode[]; rooms: Record<RoomCode, Room>;
   toiletTarget: number; showerTarget: number;
-  tasks: Record<TaskId, TaskProgress>; roomAnswers: Partial<Record<RoomCode, RoomAnswer>>;
+  tasks: Record<TaskId, TaskProgress>; roomTasks?: Partial<Record<RoomCode, RoomTaskProgress>>; roomAnswers: Partial<Record<RoomCode, RoomAnswer>>;
   defects: Defect[]; breakAnswer: "" | "yes" | "no"; breakStart: string; breakEnd: string;
   notes: string; keyMemo: string; sheetMemo: string; imageIds: string[];
   bedmakingExceptions?: Partial<Record<RoomCode,BedmakingException>>;
@@ -77,6 +78,7 @@ export function makeWork(leadName: string): WorkData {
       [code, { type: "checkout", adults: 1, children: 0, extraBedUsers: 0 }]
     )) as Record<RoomCode, Room>, toiletTarget: 2, showerTarget: 3,
     tasks: Object.fromEntries(TASKS.map(t => [t.id, { assignees: [], startedAt: "", finishedAt: "", timeNote: "", completed: false, completedCount: 0 }])) as unknown as Record<TaskId, TaskProgress>,
+    roomTasks: {},
     roomAnswers: {}, defects: [], breakAnswer: "", breakStart: "", breakEnd: "",
     notes: "", keyMemo: "", sheetMemo: "", imageIds: [], bedmakingExceptions: {},
   };
@@ -166,15 +168,29 @@ export function cleanWork(input: unknown, original?: WorkData, options?: { allow
     if(roomCodes.includes(code) && roomAnswers[code as RoomCode]?.checks.bedmaking) throw new Error('同じ客室のベッドメイクを完了と未実施の両方にできません');
     bedmakingExceptions[code as RoomCode]={reason:item.reason,detail,action:item.action};
   }
+  const roomTasksIn = (v.roomTasks ?? original?.roomTasks ?? {}) as Record<string, any>;
+  if (!roomTasksIn || typeof roomTasksIn !== "object" || Array.isArray(roomTasksIn)) throw new Error("客室の作業時間記録が不正です");
+  const roomTasks: Partial<Record<RoomCode, RoomTaskProgress>> = {};
+  for (const [code, raw] of Object.entries(roomTasksIn)) {
+    if (!ROOM_CODES.includes(code as RoomCode) || !raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("客室の作業時間対象が不正です");
+    const assignees: string[] = Array.isArray(raw.assignees) ? [...new Set<string>(raw.assignees.map((x: unknown) => str(x, 80)).filter(Boolean))] : [];
+    if (assignees.length > 6) throw new Error("担当者が多すぎます");
+    const startedAt = str(raw.startedAt ?? "", 40), finishedAt = str(raw.finishedAt ?? "", 40);
+    const completed = raw.completed === true;
+    if (assignees.length || startedAt || finishedAt || completed) {
+      roomTasks[code as RoomCode] = { assignees, startedAt, finishedAt, completed };
+    }
+  }
   const allowLeadUpdate = !!options?.allowLeadNameUpdate && !original?.leadNameLocked;
   const requestedLeadName = typeof v.leadName === "string" ? str(v.leadName, 80) : "";
   const leadName = original ? (allowLeadUpdate && requestedLeadName ? requestedLeadName : original.leadName) : str(v.leadName, 80);
   const leadNameLocked = original ? Boolean(original.leadNameLocked || (allowLeadUpdate && v.leadNameLocked === true)) : Boolean(v.leadNameLocked);
   if (original && leadName !== original.leadName && original.leadName && !names.includes(original.leadName)) {
     for (const task of Object.values(tasks)) task.assignees = [...new Set(task.assignees.map(value => value === original.leadName ? leadName : value))];
+    for (const roomTask of Object.values(roomTasks)) if (roomTask) roomTask.assignees = [...new Set(roomTask.assignees.map(value => value === original.leadName ? leadName : value))];
   }
   const work: WorkData = { staffNames: names, leadName, ...(leadNameLocked ? { leadNameLocked: true } : {}), startedAt: original ? original.startedAt : str(v.startedAt ?? "", 40), roomCodes: roomCodes as RoomCode[], rooms,
-    toiletTarget: int(v.toiletTarget, 0, 2), showerTarget: int(v.showerTarget, 0, 3), tasks, roomAnswers, defects,
+    toiletTarget: int(v.toiletTarget, 0, 2), showerTarget: int(v.showerTarget, 0, 3), tasks, ...(Object.keys(roomTasks).length ? { roomTasks } : {}), roomAnswers, defects,
     breakAnswer, breakStart, breakEnd, bedmakingExceptions, notes: str(v.notes ?? "", 5000), keyMemo: str(v.keyMemo ?? "", 2000), sheetMemo: str(v.sheetMemo ?? "", 2000), imageIds };
   if (original) invalidateChangedTaskTargets(original, work);
   return work;
@@ -218,6 +234,7 @@ export function renameStaff(data: WorkData, index: number, name: string, previou
  data.staffNames[index] = name;
  if (!oldName || !newName || oldName === newName || oldName === data.leadName || data.staffNames.some((value, i) => i !== index && value.trim() === oldName)) return;
  for (const task of Object.values(data.tasks)) task.assignees = [...new Set(task.assignees.map(value => value === oldName ? newName : value))];
+ for (const roomTask of Object.values(data.roomTasks || {})) if (roomTask) roomTask.assignees = [...new Set(roomTask.assignees.map(value => value === oldName ? newName : value))];
 }
 export function renameLeadName(data: WorkData, name: string): void {
  const oldName = data.leadName.trim(), newName = name.trim();
@@ -225,6 +242,7 @@ export function renameLeadName(data: WorkData, name: string): void {
  data.leadName = newName;
  if (!oldName || oldName === newName || data.staffNames.some(value => value.trim() === oldName)) return;
  for (const task of Object.values(data.tasks)) task.assignees = [...new Set(task.assignees.map(value => value === oldName ? newName : value))];
+ for (const roomTask of Object.values(data.roomTasks || {})) if (roomTask) roomTask.assignees = [...new Set(roomTask.assignees.map(value => value === oldName ? newName : value))];
 }
 export function assignUnassignedTasks(data: WorkData, name: string): void {
   if (!name || !data.staffNames.includes(name) && data.leadName !== name) return;
@@ -247,6 +265,12 @@ export function missingForReport(data: WorkData): string[] {
     if (!answer.finalConfirmed) missing.push(code + "号室の職員最終確認");
   }
   if (data.defects.some(d => d.status === "open" && data.roomCodes.includes(d.roomCode))) missing.push("未解消の不備");
+  for (const code of data.roomCodes) {
+    const roomTask = data.roomTasks?.[code];
+    if (roomTask && ((roomTask.finishedAt && !roomTask.startedAt) || (roomTask.startedAt && roomTask.finishedAt && roomTask.startedAt > roomTask.finishedAt))) {
+      missing.push(code + "号室の時刻");
+    }
+  }
   for (const id of activeTasks(data)) {
     const task = data.tasks[id];
     if ((task.finishedAt && !task.startedAt) || (task.startedAt && task.finishedAt && task.startedAt > task.finishedAt)) missing.push(TASKS.find(t => t.id === id)!.label + "の時刻");
@@ -265,8 +289,15 @@ export function missingForReport(data: WorkData): string[] {
 export function workElapsedMinutes(data: WorkData): number | null {
   const parse = (s: string): number | null => { const m = /^(\d{2}):(\d{2})$/.exec(s); if (!m || +m[1] > 23 || +m[2] > 59) return null; return +m[1] * 60 + +m[2]; };
   const ids = activeTasks(data).filter(id => id !== 'bedmaking' || targetRooms(data, id).some(code => !bedmakingExceptionValid(data, code)));
-  const starts = ids.map(id => parse(data.tasks[id].startedAt)).filter((n): n is number => n !== null);
-  const finishes = ids.filter(id => data.tasks[id].completed).map(id => parse(data.tasks[id].finishedAt)).filter((n): n is number => n !== null);
+  const roomEntries = data.roomCodes.map(code => data.roomTasks?.[code]).filter((x): x is RoomTaskProgress => !!x);
+  const starts = [
+    ...ids.map(id => parse(data.tasks[id].startedAt)),
+    ...roomEntries.map(entry => parse(entry.startedAt)),
+  ].filter((n): n is number => n !== null);
+  const finishes = [
+    ...ids.filter(id => data.tasks[id].completed).map(id => parse(data.tasks[id].finishedAt)),
+    ...roomEntries.filter(entry => entry.completed).map(entry => parse(entry.finishedAt)),
+  ].filter((n): n is number => n !== null);
   if (!starts.length || !finishes.length) return null;
   const diff = Math.max(...finishes) - Math.min(...starts); return diff < 0 ? null : diff;
 }
@@ -316,6 +347,16 @@ export function reportBody(day: string, data: WorkData): string {
   const zeroGuestRooms = data.roomCodes.filter(code => data.rooms[code].adults + data.rooms[code].children === 0);
   const roomTypes: Record<RoomType, string> = { checkout: "通常清掃", stay_cleaning: "連泊清掃", stay_amenities_only: "連泊・アメニティのみ", arrival_amenities_only: "新規宿泊・アメニティのみ" };
   if (zeroGuestRooms.length) lines.push(`宿泊なし：${zeroGuestRooms.map(code => `${code}号室（${roomTypes[data.rooms[code].type]}）`).join("、")}`);
+  const recordedRooms = data.roomCodes
+    .map(code => ({ code, task: data.roomTasks?.[code] }))
+    .filter((entry): entry is { code: RoomCode; task: RoomTaskProgress } => !!entry.task && (entry.task.assignees.length > 0 || !!entry.task.startedAt || !!entry.task.finishedAt || entry.task.completed));
+  if (recordedRooms.length) {
+    lines.push("", "【ユニット1（客室チェック）】");
+    for (const { code, task } of recordedRooms) {
+      const time = task.startedAt && task.finishedAt ? `${task.startedAt}〜${task.finishedAt}` : "時刻未入力";
+      lines.push(`● ${code}号室`, `  ${task.assignees.join("、") || "担当未設定"}　${time}`);
+    }
+  }
   for (const unit of [1, 2]) {
     lines.push("", unit === 1 ? "【ユニット1（共用部）】" : `【ユニット${unit}】`);
     for (const taskInfo of TASKS.filter(task => task.unit === unit && activeTasks(data).includes(task.id))) {
