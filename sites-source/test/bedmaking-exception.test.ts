@@ -26,7 +26,7 @@ test('overnight guests cannot be deferred and contradictory completion is reject
 });
 test('partial completion is not described as complete for an unmade room',()=>{
  const w=makeWork('職員');w.roomCodes=['203','204'];w.rooms['204'].adults=0;w.tasks.bedmaking.completed=true;w.bedmakingExceptions={204:{reason:'staff_shortage',detail:'',action:'tomorrow'}};
- const text=reportBody('2026-11-10',w);assert.match(text,/● ベッドメイキング　203号室/);assert.doesNotMatch(text,/● ベッドメイキング[^\n]*204号室/);assert.match(text,/204号室：未実施.*翌日対応/);
+ const text=reportBody('2026-11-10',w);assert.doesNotMatch(text,/● ベッドメイキング/);assert.match(text,/204号室：未実施.*翌日対応/);
 });
 test('older client data does not erase saved exceptions and room changes require action reconfirmation',async()=>{
  const {updateRoomOccupancy}=await import('../lib/domain.ts');const original=makeWork('職員');original.roomCodes=['203'];original.rooms['203'].adults=0;original.bedmakingExceptions={203:{reason:'staff_shortage',detail:'',action:'tomorrow'}};

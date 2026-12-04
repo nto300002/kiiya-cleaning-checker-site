@@ -104,11 +104,19 @@ test('changing a unit task saves the current work',async()=>scenario(async({wind
 }));
 
 test('batch editing groups work by unit',async()=>scenario(async({window,click})=>{
+ const sections=[...window.document.querySelectorAll<HTMLElement>('.task-section')];
+ assert.deepEqual(sections.map(s=>s.querySelector('h2')?.textContent),['ユニット1（共用部）','ユニット2の作業']);
+ assert.ok(sections[0].querySelector('[data-task-id="corridor"]'));
+ assert.ok(sections[0].querySelector('[data-task-id="stairsEntrance"]'));
+ assert.equal(sections[0].querySelector('[data-task-id="amenities"]'),null);
+ assert.equal(sections[0].querySelector('[data-task-id="bedmaking"]'),null);
+ assert.equal(sections[0].querySelector('[data-task-id="roomclean"]'),null);
  await click('まとめて内容修正');
  const first=window.document.querySelector<HTMLElement>('[data-unit="1"]');const second=window.document.querySelector<HTMLElement>('[data-unit="2"]');
- assert.ok(first);assert.ok(second);assert.match(first.textContent||'',/ユニット1/);assert.match(second.textContent||'',/ユニット2/);
+ assert.ok(first);assert.ok(second);assert.match(first.textContent||'',/ユニット1（共用部）/);assert.match(second.textContent||'',/ユニット2/);
  assert.ok(first.querySelector('input[aria-label="廊下の開始時刻"]'));assert.ok(second.querySelector('input[aria-label="ラウンジの開始時刻"]'));
  assert.equal(first.querySelector('input[aria-label="ラウンジの開始時刻"]'),null);
+ assert.equal(window.document.querySelector('input[aria-label="部屋掃除の開始時刻"]'),null);
 }));
 
 test('batch editing saves shower count with completion',async()=>scenario(async({window,click,pending})=>{

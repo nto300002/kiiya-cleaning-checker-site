@@ -204,9 +204,9 @@ export function bedmakingTargetLabel(data: WorkData): string {
 }
 export function activeTasks(data: WorkData): TaskId[] {
   return TASKS.filter(task => {
+    if ("rooms" in task) return false;
     if (task.id === "toilets") return data.toiletTarget > 0;
     if (task.id === "showers") return data.showerTarget > 0;
-    if ("rooms" in task) return targetRooms(data, task.id).length > 0;
     return true;
   }).map(task => task.id);
 }
@@ -317,24 +317,20 @@ export function reportBody(day: string, data: WorkData): string {
   const roomTypes: Record<RoomType, string> = { checkout: "通常清掃", stay_cleaning: "連泊清掃", stay_amenities_only: "連泊・アメニティのみ", arrival_amenities_only: "新規宿泊・アメニティのみ" };
   if (zeroGuestRooms.length) lines.push(`宿泊なし：${zeroGuestRooms.map(code => `${code}号室（${roomTypes[data.rooms[code].type]}）`).join("、")}`);
   for (const unit of [1, 2]) {
-    lines.push("", `【ユニット${unit}】`);
+    lines.push("", unit === 1 ? "【ユニット1（共用部）】" : `【ユニット${unit}】`);
     for (const taskInfo of TASKS.filter(task => task.unit === unit && activeTasks(data).includes(task.id))) {
       const task = data.tasks[taskInfo.id];
-      const rooms = targetRooms(data, taskInfo.id).filter(code => taskInfo.id !== "bedmaking" || !bedmakingExceptionValid(data,code));
-      if(taskInfo.id === "bedmaking" && !rooms.length) continue;
-      const target = rooms.length ? taskInfo.id === "bedmaking" ? `　${rooms.map(code=>`${code}号室${extraBedRequired(code,data.rooms[code])?"（EX）":""}`).join("・")}` : `　${rooms.join("、")}号室` : taskInfo.id === "showers" ? `　${data.showerTarget}箇所` : taskInfo.id === "toilets" ? `　${data.toiletTarget}箇所` : "";
+      const target = taskInfo.id === "showers" ? `　${data.showerTarget}箇所` : taskInfo.id === "toilets" ? `　${data.toiletTarget}箇所` : "";
       const time = task.startedAt && task.finishedAt ? `${task.startedAt}〜${task.finishedAt}` : task.timeNote || "時刻未入力";
       lines.push(`● ${taskInfo.label}${target}`, `  ${task.assignees.join("、") || "担当未設定"}　${time}`);
       if (task.timeNote && task.startedAt && task.finishedAt) lines.push(`  ${task.timeNote}`);
-      if (taskInfo.id === "amenities") {
-        for (const code of rooms) {
-          const summary = roomAmenitySummary(code, data.rooms[code]);
-          if (summary) lines.push(`  ${summary}`);
-        }
-      }
       if (taskInfo.id === "showers") lines.push(`  清掃済み ${task.completedCount}箇所`);
     }
   }
+  const amenityLines = targetRooms(data, "amenities")
+    .map(code => roomAmenitySummary(code, data.rooms[code]))
+    .filter(Boolean);
+  if (amenityLines.length) lines.push("", "【アメニティセット】", ...amenityLines);
   lines.push("", "【所感・課題】", data.notes || "記載なし", "", "【鍵に関するメモ】", data.keyMemo || "記載なし", "", "【シーツに関するメモ】", data.sheetMemo || "記載なし");
   const unfinished=data.roomCodes.flatMap(code=>{const x=data.bedmakingExceptions?.[code];if(!x || !targetRooms(data,'bedmaking').includes(code)) return []; const action = x.action==='tomorrow'?'翌日対応':x.action==='tomorrow_asobe'?'翌日asoBeが対応（本日の宿泊なし）':x.action==='kiiya_approved'?'KIIIYAさんが対応（了承済み）':x.action==='kiiya'?'KIIYAに対応をお願いする・連絡要確認':''; return [`● ${code}号室：未実施${action ? ` ／ ${action}` : ''}`]});
   if(unfinished.length)lines.push('', '【ベッドメイク未実施】',...unfinished);

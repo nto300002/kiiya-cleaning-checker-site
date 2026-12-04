@@ -35,7 +35,7 @@ test("roomAmenitySummaryは0個の項目を省略し作業種別に応じた内�
   );
 });
 
-test("reportBodyはアメニティセットの下部に各客室の配置アメニティを記録する", () => {
+test("reportBodyは別枠の【アメニティセット】に各客室の配置アメニティを記録し、ユニット1（共用部）から客室3作業を除外する", () => {
   const work = makeWork("安田尚人");
   work.staffNames = ["佐藤"];
   work.startedAt = "2026-12-01T00:55:00.000Z";
@@ -43,19 +43,12 @@ test("reportBodyはアメニティセットの下部に各客室の配置アメ�
   work.rooms["203"] = { type: "checkout", adults: 2, children: 0, extraBedUsers: 0 };
   work.rooms["204"] = { type: "stay_amenities_only", adults: 1, children: 1, extraBedUsers: 0 };
   work.rooms["205"] = { type: "checkout", adults: 0, children: 0, extraBedUsers: 0 };
-  work.tasks.amenities = {
-    assignees: ["安田尚人"],
-    startedAt: "10:56",
-    finishedAt: "10:58",
-    timeNote: "",
-    completed: true,
-    completedCount: 0,
-  };
 
   const body = reportBody("2026-12-01", work);
+  assert.doesNotMatch(body, /● ベッドメイキング|● アメニティセット|● 部屋掃除/);
   assert.match(
     body,
-    /● アメニティセット　203、204号室\n  安田尚人　10:56〜10:58\n  ・203号室：大人用スリッパ 2足 ／ 歯ブラシ 2本 ／ 枕 2個（設置場所：部屋）\n  ・204号室：大人用スリッパ 1足 ／ 子ども用スリッパ 1足 ／ 歯ブラシ 2本 ／ メッセージカード（設置場所：玄関靴箱）/
+    /【アメニティセット】\n・203号室：大人用スリッパ 2足 ／ 歯ブラシ 2本 ／ 枕 2個（設置場所：部屋）\n・204号室：大人用スリッパ 1足 ／ 子ども用スリッパ 1足 ／ 歯ブラシ 2本 ／ メッセージカード（設置場所：玄関靴箱）/
   );
   assert.doesNotMatch(body, /・205号室：/);
 });
