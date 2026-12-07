@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { safeRelativeReturnPath } from "@/app/chatgpt-auth";
+import { safeRelativeReturnPath } from "@/app/auth";
 import {
   buildGoogleAuthUrl,
   generateRandomToken,

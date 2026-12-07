@@ -103,23 +103,17 @@ test('changing a unit task saves the current work',async()=>scenario(async({wind
  await act(async()=>{pending.get('save')!();await new Promise(r=>setTimeout(r,0))});
 }));
 
-test('batch editing groups work by unit',async()=>scenario(async({window,click})=>{
+test('work time screen groups tasks into unit 1 and unit 2 directly',async()=>scenario(async({window})=>{
  const sections=[...window.document.querySelectorAll<HTMLElement>('.task-section')];
- assert.deepEqual(sections.map(s=>s.querySelector('h2')?.textContent),['ユニット1（共用部）','ユニット2の作業']);
+ assert.deepEqual(sections.map(s=>s.querySelector('h2')?.textContent),['ユニット1','ユニット2']);
+ assert.ok(sections[0].querySelector('[data-task-id="bedmaking"]'));
+ assert.ok(sections[0].querySelector('[data-task-id="roomclean"]'));
+ assert.ok(sections[0].querySelector('[data-task-id="amenities"]'));
  assert.ok(sections[0].querySelector('[data-task-id="corridor"]'));
  assert.ok(sections[0].querySelector('[data-task-id="stairsEntrance"]'));
- assert.equal(sections[0].querySelector('[data-task-id="amenities"]'),null);
- assert.equal(sections[0].querySelector('[data-task-id="bedmaking"]'),null);
- assert.equal(sections[0].querySelector('[data-task-id="roomclean"]'),null);
- await click('まとめて内容修正');
- const batchUnits=[...window.document.querySelectorAll<HTMLElement>('.batch-unit')];
- assert.deepEqual(batchUnits.map(el=>el.getAttribute('data-unit')),['1-rooms','1','2']);
- const rooms=batchUnits[0];const first=batchUnits[1];const second=batchUnits[2];
- assert.match(rooms.textContent||'',/ユニット1（客室チェック）/);assert.match(first.textContent||'',/ユニット1（共用部）/);assert.match(second.textContent||'',/ユニット2/);
- assert.ok(rooms.querySelector('input[aria-label="203号室の開始時刻"]'));
- assert.ok(first.querySelector('input[aria-label="廊下の開始時刻"]'));assert.ok(second.querySelector('input[aria-label="ラウンジの開始時刻"]'));
- assert.equal(first.querySelector('input[aria-label="ラウンジの開始時刻"]'),null);
- assert.equal(window.document.querySelector('input[aria-label="部屋掃除の開始時刻"]'),null);
+ assert.ok(sections[0].querySelector('button[aria-label="廊下の開始時刻"]'));
+ assert.ok(sections[1].querySelector('button[aria-label="ラウンジの開始時刻"]'));
+ assert.equal(window.document.querySelector('select[aria-label="シャワールームの清掃済み数"]'),null);
 }));
 
 test('batch editing saves shower count with completion',async()=>scenario(async({window,click,pending})=>{

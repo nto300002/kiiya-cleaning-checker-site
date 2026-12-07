@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { googleSignInPath, safeRelativeReturnPath } from "@/app/chatgpt-auth";
+import { googleSignInPath, safeRelativeReturnPath } from "@/app/auth";
 import { isSecureOrigin, resolveAppOrigin } from "@/lib/google-oidc-core.mjs";
 import { clearSessionCookie, getActiveSession } from "@/lib/idle-session";
 import { isLocalPreviewAllowed } from "@/lib/local-preview";

@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { safeRelativeReturnPath } from "@/app/chatgpt-auth";
+import { safeRelativeReturnPath } from "@/app/auth";
 import { sessionCookie, startSession } from "@/lib/idle-session";
 import { isLocalPreviewAllowed } from "@/lib/local-preview";
 

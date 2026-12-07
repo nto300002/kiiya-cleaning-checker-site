@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { getAuthenticatedUser } from "@/app/chatgpt-auth";
+import { getAuthenticatedUser } from "@/app/auth";
 import { resolveAppOrigin } from "@/lib/google-oidc-core.mjs";
 import { authorizeUrl, chatworkMe, chatworkRoom, ChatworkHttpError, exchangeCode, randomSecret, refreshToken, seal, sha256, unseal, hasChatworkFileScope, type TokenBundle } from "@/lib/chatwork";
 import { confirmAccount, confirmRoom, connectAccount } from "@/lib/chatwork-production-store";

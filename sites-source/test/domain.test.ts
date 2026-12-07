@@ -56,12 +56,12 @@ test("客室3作業はユニット作業から除外される", () => {
   assert.equal(activeTasks(work).includes("bedmaking"), false);
   assert.equal(activeTasks(work).includes("roomclean"), false);
 });
-test("全室アメニティのみでもアメニティ対象室を抽出しユニット作業には出さない", () => {
+test("全室アメニティのみではアメニティセットのみ対象となる", () => {
   const work = makeWork("担当職員");
   work.roomCodes = ["203"];
   work.rooms["203"].type = "stay_amenities_only";
   assert.deepEqual(targetRooms(work, "amenities"), ["203"]);
-  assert.equal(activeTasks(work).includes("amenities"), false);
+  assert.equal(activeTasks(work).includes("amenities"), true);
   assert.equal(activeTasks(work).includes("bedmaking"), false);
   assert.equal(activeTasks(work).includes("roomclean"), false);
 });
@@ -212,7 +212,7 @@ test("報告書は作業時間とユニット別の内容を所感より前に�
   assert.match(body, /^KIIYA \/ CLEANING REPORT/);
   assert.match(body, /スタッフ 2名　職員 1名/);
   assert.match(body, /作業開始　10:00\n休憩　11:50〜12:00/);
-  assert.match(body, /【ユニット1（共用部）】[\s\S]*● 廊下[\s\S]*スタッフA　10:00〜11:30/);
+  assert.match(body, /【ユニット1】[\s\S]*● 廊下[\s\S]*スタッフA　10:00〜11:30/);
   assert.match(body, /【ユニット2】[\s\S]*● ラウンジ[\s\S]*スタッフB　10:30〜11:00/);
   assert(body.indexOf("【ユニット2】") < body.indexOf("【所感・課題】"));
 });
@@ -232,10 +232,10 @@ test("清掃種別変更後も既存不備の解消履歴を保持する", () =>
   next.rooms["203"].type = "stay_amenities_only";
   assert.equal(cleanWork(next, work).defects[0].itemCode, "bedmaking");
 });
-test("定員超過とシャワー実施数ゼロは報告を止める", () => {
+test("定員超過は報告を止め、シャワー実施数は不要になっている", () => {
   const work = makeWork("担当職員");
   work.roomCodes = ["203"];
   work.rooms["203"].adults = 3;
   assert(missingForReport(work).includes("203号室の宿泊人数"));
-  assert(missingForReport(work).includes("シャワー実施数"));
+  assert(!missingForReport(work).includes("シャワー実施数"));
 });

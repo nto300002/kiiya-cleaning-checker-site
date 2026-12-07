@@ -35,7 +35,7 @@ test("roomAmenitySummaryは0個の項目を省略し作業種別に応じた内�
   );
 });
 
-test("reportBodyは別枠の【アメニティセット】に各客室の配置アメニティを記録し、ユニット1（共用部）から客室3作業を除外する", () => {
+test("reportBodyは【ユニット1】のアメニティセット下部に配置アメニティを記録し、【リネン類および備品に関するメモ】を出力する", () => {
   const work = makeWork("安田尚人");
   work.staffNames = ["佐藤"];
   work.startedAt = "2026-12-01T00:55:00.000Z";
@@ -43,36 +43,24 @@ test("reportBodyは別枠の【アメニティセット】に各客室の配置�
   work.rooms["203"] = { type: "checkout", adults: 2, children: 0, extraBedUsers: 0 };
   work.rooms["204"] = { type: "stay_amenities_only", adults: 1, children: 1, extraBedUsers: 0 };
   work.rooms["205"] = { type: "checkout", adults: 0, children: 0, extraBedUsers: 0 };
+  work.tasks.amenities = { assignees: ["佐藤"], startedAt: "10:56", finishedAt: "10:58", timeNote: "", completed: true, completedCount: 0 };
+  work.linenEquipmentMemo = "バスタオル2枚補充済み";
 
   const body = reportBody("2026-12-01", work);
-  assert.doesNotMatch(body, /● ベッドメイキング|● アメニティセット|● 部屋掃除/);
   assert.match(
     body,
-    /【アメニティセット】\n・203号室：大人用スリッパ 2足 ／ 歯ブラシ 2本 ／ 枕 2個（設置場所：部屋）\n・204号室：大人用スリッパ 1足 ／ 子ども用スリッパ 1足 ／ 歯ブラシ 2本 ／ メッセージカード（設置場所：玄関靴箱）/
+    /● アメニティセット　203、204号室\n  佐藤　10:56〜10:58\n  ・203号室：大人用スリッパ 2足 ／ 歯ブラシ 2本 ／ 枕 2個（設置場所：部屋）\n  ・204号室：大人用スリッパ 1足 ／ 子ども用スリッパ 1足 ／ 歯ブラシ 2本 ／ メッセージカード（設置場所：玄関靴箱）/
   );
   assert.doesNotMatch(body, /・205号室：/);
+  assert.doesNotMatch(body, /清掃済み \d+箇所/);
+  assert.match(body, /【リネン類および備品に関するメモ】\nバスタオル2枚補充済み/);
+  assert.doesNotMatch(body, /【鍵に関するメモ】|【シーツに関するメモ】/);
 });
 
-test("部屋ごとの作業時間（roomTasks）は任意入力で、入力時は作業時間算出とレポート【ユニット1（客室チェック）】に反映される", () => {
+test("旧レコードのkeyMemo/sheetMemoも【リネン類および備品に関するメモ】へ引き継がれる", () => {
   const work = makeWork("安田尚人");
-  work.staffNames = ["佐藤"];
-  work.startedAt = "2026-12-04T00:55:00.000Z";
-  work.roomCodes = ["203", "204"];
-  work.roomTasks = {
-    "203": { assignees: ["佐藤"], startedAt: "10:00", finishedAt: "10:30", completed: true },
-  };
-  work.tasks.corridor = { assignees: ["安田尚人"], startedAt: "10:20", finishedAt: "10:50", timeNote: "", completed: true, completedCount: 0 };
-
-  const saved = cleanWork(work);
-  assert.equal(workElapsedMinutes(saved), 50);
-  const body = reportBody("2026-12-04", saved);
-  assert.match(body, /【ユニット1（客室チェック）】\n● 203号室\n  佐藤　10:00〜10:30/);
-  assert.doesNotMatch(body, /● 204号室/);
-  assert(body.indexOf("【ユニット1（客室チェック）】") < body.indexOf("【ユニット1（共用部）】"));
-
-  renameStaff(saved, 0, "鈴木", "佐藤");
-  assert.deepEqual(saved.roomTasks?.["203"]?.assignees, ["鈴木"]);
-
-  saved.roomTasks!["204"] = { assignees: ["鈴木"], startedAt: "11:00", finishedAt: "10:30", completed: false };
-  assert.ok(missingForReport(cleanWork(saved)).includes("204号室の時刻"));
+  work.keyMemo = "203の鍵を返却済み";
+  work.sheetMemo = "シーツ予備3枚";
+  const body = reportBody("2026-12-07", work);
+  assert.match(body, /【リネン類および備品に関するメモ】\n203の鍵を返却済み\nシーツ予備3枚/);
 });

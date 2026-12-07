@@ -25,11 +25,12 @@ export async function startSession(db, identity, now = Date.now()) {
   const email = typeof identity === "string" ? "" : (identity.email ?? "");
   const displayName = typeof identity === "string" ? "" : (identity.displayName ?? email);
   const token = generateRandomToken(32);
-  await db.prepare(
-    "INSERT INTO app_sessions (token_hash, user_id, email, display_name, last_activity_ms, created_at_ms) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(await sha256Hex(token), userId, email, displayName, now, now)
-    .run();
+  await db.batch([
+    db.prepare("DELETE FROM app_sessions WHERE last_activity_ms <= ?").bind(now - IDLE_LIMIT_MS),
+    db.prepare(
+      "INSERT INTO app_sessions (token_hash, user_id, email, display_name, last_activity_ms, created_at_ms) VALUES (?, ?, ?, ?, ?, ?)",
+    ).bind(await sha256Hex(token), userId, email, displayName, now, now),
+  ]);
   return token;
 }
 

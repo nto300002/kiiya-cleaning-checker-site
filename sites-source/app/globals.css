@@ -167,6 +167,24 @@
 .staff-name-option:hover,.staff-name-option:focus-visible{background:#e8eee7}
 .staff-name-option.selected{background:#e0f0e4;color:#205f45;font-weight:800}
 .staff-name-empty{padding:10px 12px;font-size:12px;color:#738679}
+.task-assignee-select{width:100%;border:1px solid #d3ded5;border-radius:9px;background:#fff;padding:10px 12px;min-height:44px;font-size:14px;color:#18332f;margin:6px 0 12px}
+.time-drum-trigger{width:100%;min-height:44px;padding:10px 12px;border:1px solid #d3ded5;border-radius:10px;background:#fff;color:#738679;font-size:14px;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left}
+.time-drum-trigger.filled{color:#18332f}
+.time-drum-trigger:hover:not(:disabled){border-color:#8eb7a3;background:#fbfdf9}
+.time-drum-icon{color:#4d6b5e;flex:none}
+.time-drum-modal{max-width:340px;padding:20px}
+.time-drum-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:14px}
+.time-drum-head strong{font-size:15px;color:#18332f}
+.time-drum-preview{font-size:22px;font-weight:800;color:#123b36;font-variant-numeric:tabular-nums}
+.time-drum-columns{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;margin:8px 0 18px}
+.time-drum-col{display:flex;flex-direction:column;align-items:center;gap:4px}
+.time-drum-col-label{font-size:11px;font-weight:800;color:#5b7467}
+.time-drum-window{border:1px solid #d3ded5;border-radius:10px}
+.time-drum-colon{font-size:22px;font-weight:800;color:#18543f;padding-top:18px}
+.time-drum-actions{display:flex;align-items:center;gap:8px}
+.time-drum-actions .button:first-child{margin-right:auto}
+.time-field{display:grid;gap:5px}
+.work-task .batch-time-inputs{grid-template-columns:repeat(2,minmax(0,1fr));margin:4px 0 8px}
 .back-hint-toggle{flex:none;width:32px;border:0;border-left:1px solid #cfdbcf;border-radius:0 10px 10px 0;background:#e8eee7;color:#164038;font-size:11px;font-weight:800}
 .back-hint-toggle[aria-expanded="true"]{background:#d5e4d5}
 .back-hint{position:absolute;bottom:calc(100% + 10px);left:0;z-index:5;width:max-content;max-width:min(270px,calc(100vw - 40px));padding:10px 12px;border:1px solid #cbd9cf;border-radius:10px;background:#fff;color:#183b34;box-shadow:0 8px 24px rgba(18,59,54,.17);font-size:12px;font-weight:800;line-height:1.5}

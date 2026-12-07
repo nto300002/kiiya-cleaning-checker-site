@@ -2,12 +2,12 @@ import {test} from 'node:test';
 import {strict as assert} from 'node:assert';
 import {makeWork,cleanWork,missingForReport,reportBody,bedmakingExceptionValid,workElapsedMinutes} from '../lib/domain.ts';
 
-test('elapsed time spans earliest start to latest completed finish, including overlaps',()=>{
- const w=makeWork('職員');w.tasks.corridor.startedAt='09:15';w.tasks.corridor.finishedAt='09:45';w.tasks.corridor.completed=true;
- w.tasks.lounge.startedAt='09:20';w.tasks.lounge.finishedAt='10:30';w.tasks.lounge.completed=true;
+test('elapsed time spans earliest start to latest finish, including overlaps',()=>{
+ const w=makeWork('職員');w.tasks.corridor.startedAt='09:15';w.tasks.corridor.finishedAt='09:45';
+ w.tasks.lounge.startedAt='09:20';w.tasks.lounge.finishedAt='10:30';
  assert.equal(workElapsedMinutes(w),75);assert.match(reportBody('2026-11-26',w),/作業時間.*1時間15分/);
- w.tasks.lounge.completed=false;assert.equal(workElapsedMinutes(w),30);
- w.tasks.corridor.completed=false;assert.equal(workElapsedMinutes(w),null);
+ w.tasks.lounge.finishedAt='';assert.equal(workElapsedMinutes(w),30);
+ w.tasks.corridor.finishedAt='';assert.equal(workElapsedMinutes(w),null);
 });
 
 test('legacy unrecorded data is retained but does not replace required work time',()=>{
