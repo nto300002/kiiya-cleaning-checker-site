@@ -239,3 +239,23 @@ test("定員超過は報告を止め、シャワー実施数は不要になっ�
   assert(missingForReport(work).includes("203号室の宿泊人数"));
   assert(!missingForReport(work).includes("シャワー実施数"));
 });
+test("作業開始済みの実開始時刻は有効なISO時刻に修正でき、未開始や不正値は維持される", () => {
+  const unstarted = makeWork("担当職員");
+  const tryStart = structuredClone(unstarted);
+  tryStart.startedAt = "2026-12-08T00:55:00.000Z";
+  assert.equal(cleanWork(tryStart, unstarted).startedAt, "");
+
+  const started = makeWork("担当職員");
+  started.startedAt = "2026-12-08T00:04:00.000Z";
+  const updated = structuredClone(started);
+  updated.startedAt = "2026-12-08T00:55:00.000Z";
+  assert.equal(cleanWork(updated, started).startedAt, "2026-12-08T00:55:00.000Z");
+
+  const cleared = structuredClone(started);
+  cleared.startedAt = "";
+  assert.equal(cleanWork(cleared, started).startedAt, "2026-12-08T00:04:00.000Z");
+
+  const invalid = structuredClone(started);
+  invalid.startedAt = "not-a-timestamp";
+  assert.equal(cleanWork(invalid, started).startedAt, "2026-12-08T00:04:00.000Z");
+});

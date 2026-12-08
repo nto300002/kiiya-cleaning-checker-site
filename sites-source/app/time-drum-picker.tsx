@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Clock } from "lucide-react";
 
 type TimeDrumPickerProps = {
@@ -7,6 +8,10 @@ type TimeDrumPickerProps = {
   label: string;
   ariaLabel: string;
   disabled?: boolean;
+  allowClear?: boolean;
+  triggerText?: string;
+  triggerClassName?: string;
+  showIcon?: boolean;
   onChange: (value: string) => void;
 };
 
@@ -44,6 +49,10 @@ export default function TimeDrumPicker({
   label,
   ariaLabel,
   disabled = false,
+  allowClear = true,
+  triggerText,
+  triggerClassName,
+  showIcon = true,
   onChange,
 }: TimeDrumPickerProps) {
   const [open, setOpen] = useState(false);
@@ -51,13 +60,38 @@ export default function TimeDrumPicker({
   const [minute, setMinute] = useState(0);
   const hourRef = useRef<HTMLDivElement | null>(null);
   const minuteRef = useRef<HTMLDivElement | null>(null);
+  const closedAtRef = useRef(0);
 
   function openPicker() {
     if (disabled) return;
+    if (Date.now() - closedAtRef.current < 250) return;
     const initial = parseTimeOrDefault(value);
     setHour(initial.hour);
     setMinute(initial.minute);
     setOpen(true);
+  }
+
+  function closeOnly(e?: React.SyntheticEvent) {
+    e?.preventDefault();
+    e?.stopPropagation();
+    closedAtRef.current = Date.now();
+    setOpen(false);
+  }
+
+  function confirmAndClose(e?: React.SyntheticEvent) {
+    e?.preventDefault();
+    e?.stopPropagation();
+    closedAtRef.current = Date.now();
+    onChange(`${pad2(hour)}:${pad2(minute)}`);
+    setOpen(false);
+  }
+
+  function clearAndClose(e?: React.SyntheticEvent) {
+    e?.preventDefault();
+    e?.stopPropagation();
+    closedAtRef.current = Date.now();
+    onChange("");
+    setOpen(false);
   }
 
   useLayoutEffect(() => {
@@ -91,28 +125,34 @@ export default function TimeDrumPicker({
     <>
       <button
         type="button"
-        className={`time-drum-trigger ${value ? "filled" : ""}`}
+        className={triggerClassName || `time-drum-trigger ${value ? "filled" : ""}`}
         aria-label={ariaLabel}
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={disabled}
         onClick={openPicker}
       >
-        <span>{value || "--:--"}</span>
-        <Clock size={16} aria-hidden="true" className="time-drum-icon" />
+        <span>{triggerText ?? (value || "--:--")}</span>
+        {showIcon && <Clock size={16} aria-hidden="true" className="time-drum-icon" />}
       </button>
 
-      {open && !disabled && (
+      {open && !disabled && typeof document !== "undefined" && createPortal(
         <div
           className="modal-backdrop time-drum-backdrop"
           onClick={e => {
+            e.stopPropagation();
             if (e.target === e.currentTarget) {
-              onChange(`${pad2(hour)}:${pad2(minute)}`);
-              setOpen(false);
+              confirmAndClose(e);
             }
           }}
         >
-          <div className="modal time-drum-modal" role="dialog" aria-modal="true" aria-label={`${label}を選択`}>
+          <div
+            className="modal time-drum-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${label}を選択`}
+            onClick={e => e.stopPropagation()}
+          >
             <div className="time-drum-head">
               <strong>{label}を選択</strong>
               <span className="time-drum-preview">{pad2(hour)}:{pad2(minute)}</span>
@@ -194,33 +234,30 @@ export default function TimeDrumPicker({
               </div>
             </div>
 
-            <div className="time-drum-actions">
-              <button
-                type="button"
-                className="button text compact"
-                onClick={() => {
-                  onChange("");
-                  setOpen(false);
-                }}
-              >
-                クリア
-              </button>
-              <button type="button" className="button secondary compact" onClick={() => setOpen(false)}>
+            <div className={`time-drum-actions ${allowClear ? "" : "no-clear"}`}>
+              {allowClear && (
+                <button
+                  type="button"
+                  className="button text compact"
+                  onClick={clearAndClose}
+                >
+                  クリア
+                </button>
+              )}
+              <button type="button" className="button secondary compact" onClick={closeOnly}>
                 キャンセル
               </button>
               <button
                 type="button"
                 className="button primary compact"
-                onClick={() => {
-                  onChange(`${pad2(hour)}:${pad2(minute)}`);
-                  setOpen(false);
-                }}
+                onClick={confirmAndClose}
               >
                 決定
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );

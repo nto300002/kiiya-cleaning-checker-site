@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import AccountIdGuide from "./chatwork-account-id-guide";
 import ChatworkManual from "./chatwork-manual";
 import RoomStatus from "./chatwork-room-status";
+import { verificationStatusLabel } from "@/lib/display-labels";
 import { verificationRequestId } from "@/lib/verification-request-id";
 
 type Settings = { version: string; status: string; accountId: string | null; displayName: string | null; accountConfirmed: boolean; roomId: string | null; roomName: string | null; destinationVerified: boolean; paused: boolean; deliveryEnabled: boolean; oauthConfigured: boolean; verificationReady: boolean };
@@ -131,7 +132,7 @@ export default function ChatworkProductionSettings({ canManage, canManageRoom, d
         }, false)}>確認文を送る</button>
         {!verificationLoaded && <p className="tiny">確認投稿の最新状態を取得してください。 <button type="button" disabled={busy} onClick={() => run(async () => {}, true)}>最新状態を取得</button></p>}
         {!view.verificationReady && <p className="tiny">投稿経路を準備中です。ワーカーの確認後にこのボタンが使えるようになります。</p>}
-        {verification && <div className="chatwork-room-candidate" role="status"><span>確認投稿の状態：{verification.status}</span><strong>{verification.roomName}</strong><small>照合する識別番号：{verification.marker}</small>
+        {verification && <div className="chatwork-room-candidate" role="status"><span>確認投稿の状態：{verificationStatusLabel(verification.status)}</span><strong>{verification.roomName}</strong><small>照合する識別番号：{verification.marker}</small>
           {verification.messageId && <small>Chatwork投稿ID：{verification.messageId}</small>}
           {verification.status === "Sent" && verification.canConfirm && !view.destinationVerified && <><label className="task-row"><input type="checkbox" checked={arrivalChecked} onChange={event => setArrivalChecked(event.target.checked)}/><span>Chatworkで投稿者・ルーム名・識別番号を照合しました</span></label>
             <button type="button" className="button secondary" disabled={!roomEnabled || !arrivalChecked} onClick={() => run(async () => {
@@ -155,7 +156,7 @@ export default function ChatworkProductionSettings({ canManage, canManageRoom, d
               setMessage("照合結果を記録しました。送信先の確定は別途行ってください。");
             })}>照合結果を記録する</button>
           </div>}
-          {verification.status === "Failed" && <p className="tiny">投稿に失敗しました。接続と権限を確認してください。{verification.errorCode || ""}</p>}
+          {verification.status === "Failed" && <p className="tiny">投稿に失敗しました。接続と権限を確認してください。</p>}
         </div>}</>)}
     </div>
     {tourStage === "steps" && <div className="cw-tour-scrim" aria-hidden="true"/>}

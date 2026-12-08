@@ -16,6 +16,29 @@ export function statusLabel(value:string):string {
  const labels:Record<string,string>={Draft:'下書き',Prepared:'送信準備済み',Completed:'完了'};
  return labels[value] || '状態を確認できません';
 }
+export function masterChangeStatusLabel(value:string):string {
+ const labels:Record<string,string>={
+  PendingNotification:'通知待ち',
+  Notified:'通知済み',
+  Editing:'編集中',
+  Confirmed:'確認済み',
+  Applied:'適用済み',
+ };
+ return labels[value] || '確認中';
+}
+export function verificationStatusLabel(value:string):string {
+ const labels:Record<string,string>={
+  DispatchPending:'送信待ち',
+  Dispatched:'送信待ち',
+  Posting:'送信中',
+  Sent:'送信済み',
+  Confirmed:'確認済み',
+  Failed:'送信失敗',
+  Unknown:'結果不明（要確認）',
+  NotSent:'未送信',
+ };
+ return labels[value] || '確認中';
+}
 /** A connected sender does not need a setup callout; retain actionable failures. */
 export function showConnectionNotice(value:Connection|null):boolean {
  if(!value) return true;

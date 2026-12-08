@@ -190,7 +190,12 @@ export function cleanWork(input: unknown, original?: WorkData, options?: { allow
     for (const roomTask of Object.values(roomTasks)) if (roomTask) roomTask.assignees = [...new Set(roomTask.assignees.map(value => value === original.leadName ? leadName : value))];
   }
   const linenEquipmentMemo = v.linenEquipmentMemo !== undefined ? str(v.linenEquipmentMemo, 4000) : original?.linenEquipmentMemo;
-  const work: WorkData = { staffNames: names, leadName, ...(leadNameLocked ? { leadNameLocked: true } : {}), startedAt: original ? original.startedAt : str(v.startedAt ?? "", 40), roomCodes: roomCodes as RoomCode[], rooms,
+  const requestedStartedAt = str(v.startedAt ?? "", 40);
+  const validRequestedStartedAt = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(requestedStartedAt) && !Number.isNaN(Date.parse(requestedStartedAt));
+  const startedAt = original
+    ? (original.startedAt && validRequestedStartedAt ? requestedStartedAt : original.startedAt)
+    : requestedStartedAt;
+  const work: WorkData = { staffNames: names, leadName, ...(leadNameLocked ? { leadNameLocked: true } : {}), startedAt, roomCodes: roomCodes as RoomCode[], rooms,
     toiletTarget: int(v.toiletTarget, 0, 2), showerTarget: int(v.showerTarget, 0, 3), tasks, ...(Object.keys(roomTasks).length ? { roomTasks } : {}), roomAnswers, defects,
     breakAnswer, breakStart, breakEnd, bedmakingExceptions, notes: str(v.notes ?? "", 5000), ...(linenEquipmentMemo !== undefined ? { linenEquipmentMemo } : {}), keyMemo: str(v.keyMemo ?? "", 2000), sheetMemo: str(v.sheetMemo ?? "", 2000), imageIds };
   if (original) invalidateChangedTaskTargets(original, work);
