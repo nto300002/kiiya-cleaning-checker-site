@@ -1,5 +1,5 @@
 "use client";
-import { connectionMessage, showConnectionNotice, statusLabel } from "../lib/display-labels";
+import { connectionMessage, masterChangeStatusLabel, showConnectionNotice, statusLabel } from "../lib/display-labels";
 import HomeTutorial from "./home-tutorial";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { RefreshCcw } from "lucide-react";
@@ -84,8 +84,13 @@ export default function CleaningApp({ signOutPath }: { signOutPath: string }) {
   const canEdit = !!me?.active && !!selected && selected.ownerId === me.id;
   const [today, setToday] = useState(todayJst());
   const canEditLeadName = !!me?.active && (!selected ? true : canEdit && selected.day === today && !draft?.leadNameLocked);
-  const nowTime = () => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date());
-  const displayStart = (value: string) => value ? new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(value)) : "--:--";
+  const nowTime = () => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
+  const displayStart = (value: string) => value ? new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(value)) : "--:--";
+  const buildStartedAtIso = (day: string, hhmm: string) => {
+    if (!/^\d{2}:\d{2}$/.test(hhmm)) return "";
+    const parsed = new Date(`${day}T${hhmm}:00+09:00`);
+    return Number.isNaN(parsed.getTime()) ? "" : parsed.toISOString();
+  };
   const drumRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const dirtyRef = useRef(dirty);
   const saveInFlightRef = useRef<Promise<Detail | null> | null>(null);
@@ -183,18 +188,43 @@ export default function CleaningApp({ signOutPath }: { signOutPath: string }) {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
+  useEffect(() => {
+    const flushOnHide = () => {
+      const current = selectedRef.current, snapshot = draftRef.current;
+      if (!dirtyRef.current || !current || !snapshot || !canEdit || conflict || uploadingRef.current) return;
+      persistLocalDraft(current, snapshot);
+      void save({ background: true });
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") flushOnHide();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", flushOnHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", flushOnHide);
+    };
+  }, [canEdit, conflict]);
+  function persistLocalDraft(base: Detail | null, data: WorkData | null) {
+    if (!base || !data) return;
+    try {
+      localStorage.setItem("kiiya-draft-" + base.id, JSON.stringify({ revision: base.revision, baseData: base.data, data }));
+    } catch {}
+  }
   function mutate(fn: (data: WorkData) => void) {
     const current = draftRef.current;
     if (!canEdit || !current || conflict) return;
     const next = clone(current); fn(next); invalidateChangedTaskTargets(current, next); draftRef.current = next; dirtyRef.current = true; setDraft(next); setDirty(true); setPreview(null);
+    persistLocalDraft(selectedRef.current, next);
   }
   function mutateTask(fn: (data: WorkData) => void) {
-    if (!canEdit || !draft || conflict) return;
     mutate(fn);
-    window.setTimeout(() => { void save(); }, 0);
   }
   async function open(id: string, destination?: Tab) {
     if (uploadingRef.current) { setMessage('画像の追加が完了するまでお待ちください'); return; }
+    if (selectedRef.current && selectedRef.current.id !== id && dirtyRef.current) {
+      if (!(await save())) return;
+    }
     setMessage(""); setConflict(false); setMergeConflicts([]); setMergeChoices({}); setPreview(null); setCandidate(null);
     try {
       const value = await call<Detail>("works/" + id);
@@ -298,34 +328,35 @@ export default function CleaningApp({ signOutPath }: { signOutPath: string }) {
     if (selected.data.startedAt) await next("scope");
     else await start();
   }
-  async function save(): Promise<Detail | null> {
+  async function save(options?: { background?: boolean }): Promise<Detail | null> {
+    const background = !!options?.background;
     if (uploadingRef.current) return null;
     if (saveInFlightRef.current) return saveInFlightRef.current;
     const current = selectedRef.current;
     if (!current || !draftRef.current || !canEdit || conflict) return null;
     if (!dirtyRef.current) return current;
     const operation = (async (): Promise<Detail | null> => {
-      setBusy(true);
+      if (!background) setBusy(true);
       try {
         while (dirtyRef.current) {
           const base = selectedRef.current, snapshot = draftRef.current;
           if (!base || !snapshot) return null;
-          localStorage.setItem("kiiya-draft-" + base.id, JSON.stringify({ revision: base.revision, baseData: base.data, data: snapshot }));
+          persistLocalDraft(base, snapshot);
           let value: Detail;
           try {
-            value = await call<Detail>("works/" + base.id, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ revision: base.revision, data: snapshot }) });
+            value = await call<Detail>("works/" + base.id, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ revision: base.revision, data: snapshot }), ...(background ? { keepalive: true } : {}) });
           } catch (error: any) {
             if (error.status !== 409) throw error;
             const latest = await call<Detail>("works/" + base.id);
             const merged = mergeWork(base.data, latest.data, draftRef.current || snapshot);
             if (merged.conflicts.length) {
               setMergeConflicts(merged.conflicts); setMergeChoices({}); setConflict(true);
-              setMessage("同じ項目が別の画面でも変更されました。残す内容を選んでください。");
+              setMessage("別の画面でも入力されています。どちらの結果を保存するか選んでください。");
               return null;
             }
             selectedRef.current = latest; setSelected(latest);
             draftRef.current = merged.data; setDraft(merged.data);
-            localStorage.setItem("kiiya-draft-" + base.id, JSON.stringify({ revision: latest.revision, baseData: latest.data, data: merged.data }));
+            persistLocalDraft(latest, merged.data);
             continue;
           }
           selectedRef.current = value; setSelected(value);
@@ -334,27 +365,32 @@ export default function CleaningApp({ signOutPath }: { signOutPath: string }) {
             setDraft(draftRef.current); setDirty(false);
             localStorage.removeItem("kiiya-draft-" + base.id);
           } else {
-            localStorage.setItem("kiiya-draft-" + base.id, JSON.stringify({ revision: value.revision, baseData: value.data, data: draftRef.current }));
+            persistLocalDraft(value, draftRef.current);
           }
         }
-        call<Summary[]>("works").then(setItems).catch(() => {});
-        setMessage("");
+        if (!background) {
+          call<Summary[]>("works").then(setItems).catch(() => {});
+          setMessage("");
+        }
         return selectedRef.current;
-      } catch (e: any) { setMessage("自動保存に失敗しました。通信を確認して再試行してください。"); return null; }
-      finally { setBusy(false); }
+      } catch (e: any) {
+        if (!background) setMessage("自動保存に失敗しました。通信を確認して再試行してください。");
+        return null;
+      }
+      finally { if (!background) setBusy(false); }
     })();
     saveInFlightRef.current = operation;
     try { return await operation; } finally { saveInFlightRef.current = null; }
   }
   async function start() {
-    const value = dirty ? await save() : selected; if (!value) return;
+    const value = dirtyRef.current ? await save() : selectedRef.current; if (!value) return;
     try {
       const started = await call<Detail>("works/" + value.id + "/start", jsonBody({ revision: value.revision }));
       setSelected(started); setDraft(clone(started.data)); setTab("scope"); setMessage("");
     } catch (e: any) { setMessage(e.message); }
   }
   async function loadPreview() {
-    const value = dirty ? await save() : selected; if (!value) return;
+    const value = dirtyRef.current ? await save() : selectedRef.current; if (!value) return;
     try { setPreview(await call("works/" + value.id + "/preview")); setReportEdited(false); setTab("report"); } catch (e: any) { setMessage(e.message); }
   }
   async function refreshCandidate(workId:string):Promise<Candidate|null> {
@@ -418,34 +454,40 @@ export default function CleaningApp({ signOutPath }: { signOutPath: string }) {
   }
   async function requestMasterChange() {
     try {
-      const result = await call<{ id: string }>("master/changes", jsonBody(masterRequest));
+      await call<{ id: string }>("master/changes", jsonBody(masterRequest));
       setMasterChanges(await call("master/changes")); setMasterRequest({ approverName: "", reason: "", approved: false });
-      setMessage("変更申請 " + result.id + " を記録しました。Chatwork通知は未接続です");
+      setMessage("変更申請を記録しました。Chatwork通知は未接続です");
     } catch (e: any) { setErrorMessage(e.message); }
   }
   async function discardLocal() {
-    if (!selected) return;
+    if (!selected || busy) return;
+    setBusy(true);
     try {
       const latest = await call<Detail>("works/" + selected.id);
-      localStorage.removeItem("kiiya-draft-" + selected.id); selectedRef.current = latest; setSelected(latest); draftRef.current = clone(latest.data); dirtyRef.current = false; setDraft(draftRef.current); setDirty(false); setConflict(false); setMergeConflicts([]); setMessage("最新の内容を反映しました");
+      localStorage.removeItem("kiiya-draft-" + selected.id); selectedRef.current = latest; setSelected(latest); draftRef.current = clone(latest.data); dirtyRef.current = false; setDraft(draftRef.current); setDirty(false); setConflict(false); setMergeConflicts([]); setMergeChoices({}); setMessage("別の画面の内容を反映しました");
     } catch (e: any) { setMessage(e.message || "最新の記録を読み込めませんでした"); }
+    finally { setBusy(false); }
   }
-  async function resolveConflict() {
-    if (!selected || !draft || mergeConflicts.some(item => !mergeChoices[item.path])) return;
+  async function keepLocal() {
+    const current = selectedRef.current, snapshot = draftRef.current;
+    if (!current || !snapshot || busy) return;
+    setBusy(true);
     try {
-      const latest = await call<Detail>("works/" + selected.id);
-      const saved = JSON.parse(localStorage.getItem("kiiya-draft-" + selected.id) || "null");
-      if (!saved?.baseData) { setMessage("この端末の変更前の記録がありません。入力内容を控えてから最新の記録を読み込んでください。"); return; }
-      const merged = mergeWork(saved.baseData, latest.data, draft, mergeChoices);
-      if (merged.conflicts.length) { setMergeConflicts(merged.conflicts); setMessage("新しい変更があります。もう一度残す内容を選んでください。"); return; }
-      selectedRef.current = latest; setSelected(latest); draftRef.current = merged.data; setDraft(merged.data);
-      setMergeConflicts([]); setMergeChoices({}); setConflict(false);
-      const changed = JSON.stringify(merged.data) !== JSON.stringify(latest.data);
-      dirtyRef.current = changed; setDirty(changed);
-      if (changed) localStorage.setItem("kiiya-draft-" + latest.id, JSON.stringify({ revision: latest.revision, baseData: latest.data, data: merged.data }));
-      else localStorage.removeItem("kiiya-draft-" + latest.id);
-      setMessage(changed ? "選んだ内容を保存しています" : "最新の内容を反映しました");
-    } catch (e: any) { setMessage(e.message || "競合を確認できませんでした"); }
+      const latest = await call<Detail>("works/" + current.id);
+      const saved = await call<Detail>("works/" + latest.id, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ revision: latest.revision, data: snapshot }),
+      });
+      localStorage.removeItem("kiiya-draft-" + saved.id);
+      selectedRef.current = saved; setSelected(saved);
+      draftRef.current = clone(saved.data); dirtyRef.current = false;
+      setDraft(draftRef.current); setDirty(false);
+      setConflict(false); setMergeConflicts([]); setMergeChoices({});
+      call<Summary[]>("works").then(setItems).catch(() => {});
+      setMessage("この画面の内容を保存しました");
+    } catch (e: any) { setMessage(e.message || "この画面の内容を保存できませんでした"); }
+    finally { setBusy(false); }
   }
   async function resetToday() {
     if (!selected || !canEdit || selected.day !== today || busy || uploadingRef.current) return;
@@ -470,12 +512,12 @@ export default function CleaningApp({ signOutPath }: { signOutPath: string }) {
   const doneCount = draft ? draft.roomCodes.filter(c => !missingRoom(c)).length + active.filter(t => draft.tasks[t.id].completed).length : 0;
   const totalCount = draft ? draft.roomCodes.length + active.length : 0;
   const readOnly = !canEdit || conflict || busy;
-  async function next(target: Tab) { if (uploadingRef.current) { setMessage('画像の追加が完了するまでお待ちください'); return; } if (dirty) { const value = await save(); if (!value) return; } setTab(target); window.scrollTo(0, 0); }
+  async function next(target: Tab) { if (uploadingRef.current) { setMessage('画像の追加が完了するまでお待ちください'); return; } if (dirtyRef.current) { const value = await save(); if (!value) return; } setTab(target); window.scrollTo(0, 0); }
   async function goHome() {
     if (busy || uploadingRef.current) { setMessage("処理が完了するまでお待ちください"); return; }
     if (reportEdited && !window.confirm("編集した報告文は保存されていません。ホームへ戻ると再表示時に失われる場合があります。戻りますか？")) return;
     if (conflict) { setErrorMessage("端末の未保存入力とサーバーの内容が競合しています。確認してからホームへ戻ってください。"); return; }
-    if (dirty && !(await save())) return;
+    if (dirtyRef.current && !(await save())) return;
     const currentDay = todayJst(); setToday(currentDay);
     if (selectedRef.current && selectedRef.current.day !== currentDay) { setSelected(null); setDraft(null); setPreview(null); setCandidate(null); setConflict(false); setStaffCount(1); setNewDayStaff([""]); }
     setReportEdited(false); setModal(""); setTab(selectedRef.current?.day === currentDay && selectedRef.current.data.startedAt ? "checks" : "today"); window.scrollTo(0, 0);
@@ -483,9 +525,9 @@ export default function CleaningApp({ signOutPath }: { signOutPath: string }) {
   }
   async function goToday() {
     if (busy || uploadingRef.current) { setMessage("処理が完了するまでお待ちください"); return; }
+    if (dirtyRef.current && !(await save())) return;
     const day = todayJst(); setToday(day);
     if (selectedRef.current && selectedRef.current.day !== day) {
-      if (dirty && !(await save())) return;
       if (conflict) { setErrorMessage("未保存の入力を確認してから今日の作業へ進んでください"); return; }
       setSelected(null); setDraft(null); setPreview(null); setCandidate(null); setConflict(false); setStaffCount(1); setNewDayStaff([""]);
     }
@@ -494,7 +536,7 @@ export default function CleaningApp({ signOutPath }: { signOutPath: string }) {
   async function showSettings() { if (dirtyRef.current && !(await save())) return; setReturnTab(tab); setTab("settings"); window.scrollTo(0, 0); }
   async function openMenuTab(destination: Tab) { if (dirtyRef.current && !(await save())) return; setReturnTab(tab); setTab(destination); window.scrollTo(0, 0); }
   async function showHistory() {
-    if (dirty && !await save()) return;
+    if (dirtyRef.current && !(await save())) return;
     historyReturnRef.current = selected ? { id: selected.id, tab, scrollY: window.scrollY } : null;
     setTab("archive"); window.scrollTo(0, 0);
   }
@@ -543,7 +585,25 @@ export default function CleaningApp({ signOutPath }: { signOutPath: string }) {
     master: { title: "マニュアル変更申請", eyebrow: "MANUAL CHANGE REQUEST", step: 0 },
   };
   const selectedArchive = items.find(x => x.id === archiveId);
-  const steps = ["作業開始", "清掃範囲", "作業時間入力", "報告内容"];
+  const steps: { label: string; tab: Tab }[] = [
+    { label: "作業開始", tab: "today" },
+    { label: "清掃範囲", tab: "scope" },
+    { label: "作業時間入力", tab: "checks" },
+    { label: "報告内容", tab: "report" },
+  ];
+  async function jumpToStep(target: Tab) {
+    if (busy || uploadingRef.current) return;
+    if (tab === target) return;
+    if (target !== "today" && (!selected || !draft?.startedAt)) return;
+    if (tab === "report" && reportEdited && !window.confirm("編集した報告文は保存されていません。別の画面へ移動しますか？")) return;
+    setBackHintOpen(false);
+    if (target === "report") {
+      await loadPreview();
+      window.scrollTo(0, 0);
+      return;
+    }
+    await next(target);
+  }
   let footer: React.ReactNode = null;
   if (me?.active) {
     if (tab === "today") footer = button(selected?.data.startedAt ? "清掃範囲へ進む →" : "作業を開始する →", () => { void proceedFromToday(); }, "primary", busy || (!!selected && !canEdit));
@@ -552,8 +612,8 @@ export default function CleaningApp({ signOutPath }: { signOutPath: string }) {
       const unfilled = draft ? missingForReport(draft).length : 0;
       footer = <div className="report-action"><div className="back-control">{button("戻る", () => { setBackHintOpen(false); void next("scope"); }, "secondary")}<button type="button" className="back-hint-toggle" aria-label="戻る先を表示" aria-expanded={backHintOpen} onClick={() => setBackHintOpen(value => !value)}>▼</button>{backHintOpen && <div className="back-hint"><strong>戻る先</strong><button type="button" onClick={() => { setBackHintOpen(false); void next("scope"); }}>清掃範囲の決定</button><button type="button" onClick={() => { setBackHintOpen(false); void next("today"); }}>今日の作業</button><small>移動時に入力内容を保存します</small></div>}</div>{button("報告内容へ →", loadPreview, "primary", busy || !draft || unfilled > 0)}</div>;
     }
-    if (tab === "report") footer = <>{button("作業時間入力に戻る", () => setTab("checks"), "secondary")}{button("報告へ →", () => { void beginReport(); }, "primary", !preview?.ready || !canEdit || dirty || busy)}</>;
-    if (tab === "result") footer = <>{button("設定・履歴を見る", showSettings, "secondary")}{button("修正する →", () => setTab("checks"))}</>;
+    if (tab === "report") footer = <>{button("作業時間入力に戻る", () => { void jumpToStep("checks"); }, "secondary")}{button("報告へ →", () => { void beginReport(); }, "primary", !preview?.ready || !canEdit || dirty || busy)}</>;
+    if (tab === "result") footer = <>{button("設定・履歴を見る", showSettings, "secondary")}{button("修正する →", () => { void next("checks"); })}</>;
     if (tab === "settings") footer = button("作業画面に戻る", () => setTab(returnTab));
     if (tab === "chatwork" || tab === "people") footer = button("前の画面へ戻る", () => setTab(returnTab));
     if (tab === "archive") footer = button("作業へ戻る", () => { void returnFromHistory(); });
@@ -562,23 +622,24 @@ export default function CleaningApp({ signOutPath }: { signOutPath: string }) {
   }
   return <div className="shell"><div className="shell-top"><button type="button" className="brand brand-home" aria-label="ホームへ戻る" onClick={() => { void goHome(); }}><span className="brand-mark">K</span><span>KIIYA <small>見落としチェッカー</small></span></button><div className="header-actions">{me && <span className="header-user-name" aria-label={`ログイン中: ${me.name}`} title={me.name}>{me.name}</span>}{me && <form method="post" action={signOutPath} style={{ display: "inline", margin: 0 }} onSubmit={() => clearReportRequest()}><button type="submit" className="sign-out-link" style={{ background: "transparent", cursor: "pointer" }}>ログアウト</button></form>}{me?.active && <details className="header-menu"><summary aria-label="メニューを開く"><span aria-hidden="true">☰</span><span className="header-menu-label">メニュー</span></summary><nav aria-label="メインメニュー"><button type="button" onClick={e => { e.currentTarget.closest("details")?.removeAttribute("open"); void showHistory(); }}>履歴 <small>前日の作業と報告版</small></button>{me.role === "field" && <button type="button" onClick={e => { e.currentTarget.closest("details")?.removeAttribute("open"); showMaster(); }}>マニュアル変更申請 <small>承認申告と通知状態</small></button>}<button type="button" onClick={e => { e.currentTarget.closest("details")?.removeAttribute("open"); openMenuTab("chatwork"); }}>Chatwork連携 <small>送信元と報告ルームの設定</small></button><button type="button" onClick={e => { e.currentTarget.closest("details")?.removeAttribute("open"); openMenuTab("people"); }}>職員台帳 <small>氏名と権限を確認・変更</small></button><button type="button" onClick={e => { e.currentTarget.closest("details")?.removeAttribute("open"); setTutorialOpen(true); }}>アプリの使い方 <small>操作手順を見る</small></button></nav></details>}</div></div>
     <div className="workspace">{me?.active && <aside className="desktop-rail"><div className="rail-heading">CLEANING WORKFLOW</div><div className="rail-title">清掃の確認を、<br/>ひとつずつ。</div><p>清掃範囲の選択から報告内容の確認まで。作業記録はSitesのD1、画像はR2に保存します。</p><div className="rail-line"/><div className="rail-step">01 <span>作業開始</span></div><div className="rail-step">02 <span>清掃範囲</span></div><div className="rail-step">03 <span>作業時間入力</span></div><div className="rail-step">04 <span>報告内容</span></div></aside>}
-      <main className="phone"><div className="phone-inner">{me?.active && <div className="context"><span>{screen[tab].eyebrow}</span><span>{selected?.day || today} · 予定 9:55</span></div>}{me?.active && screen[tab].step > 0 && <><div className="workflow-progress-label">進捗 {screen[tab].step} / 4 · {screen[tab].title}</div><div className="stepper" aria-label="進行状況">{steps.map((s,i) => <div className={`step ${i + 1 <= screen[tab].step ? "active" : ""}`} key={s}><span>{i+1}</span><small>{s}</small></div>)}</div></>}{me?.active && screen[tab].step > 0 && <div className="reset-input-row"><button type="button" className="reset-input-button" disabled={!canEdit || selected?.day !== today || busy || uploading > 0} onClick={() => setModal("reset")}><RefreshCcw size={16} aria-hidden="true" strokeWidth={2.25}/><span>入力をリセット</span></button></div>}{me?.active && tab !== "chatwork" && <div className={`page-heading ${tab === "master" ? "master-page-heading" : ""}`}><h1>{screen[tab].title}</h1>{tab === "master" && <button type="button" className="master-tutorial-launch" onClick={() => { setMasterTutorialStep(0); setMasterTutorialStage("intro"); }}>チュートリアル</button>}</div>}
+      <main className="phone"><div className="phone-inner">{me?.active && <div className="context"><span>{screen[tab].eyebrow}</span><span>{selected?.day || today} · 予定 9:55</span></div>}{me?.active && screen[tab].step > 0 && <><div className="workflow-progress-label">進捗 {screen[tab].step} / 4 · {screen[tab].title}</div><div className="stepper" aria-label="進行状況">{steps.map((s,i) => { const stepDisabled = busy || uploading > 0 || (s.tab !== "today" && (!selected || !draft?.startedAt)); const isCurrent = tab === s.tab || (tab === "result" && s.tab === "report"); return <button type="button" className={`step ${i + 1 <= screen[tab].step ? "active" : ""}`} key={s.tab} disabled={stepDisabled} aria-current={isCurrent ? "step" : undefined} onClick={() => { void jumpToStep(s.tab); }}><span>{i+1}</span><small>{s.label}</small></button>; })}</div></>}{me?.active && screen[tab].step > 0 && <div className="reset-input-row"><button type="button" className="reset-input-button" disabled={!canEdit || selected?.day !== today || busy || uploading > 0} onClick={() => setModal("reset")}><RefreshCcw size={16} aria-hidden="true" strokeWidth={2.25}/><span>入力をリセット</span></button></div>}{me?.active && tab !== "chatwork" && <div className={`page-heading ${tab === "master" ? "master-page-heading" : ""}`}><h1>{screen[tab].title}</h1>{tab === "master" && <button type="button" className="master-tutorial-launch" onClick={() => { setMasterTutorialStep(0); setMasterTutorialStage("intro"); }}>チュートリアル</button>}</div>}
         {message && <div className={`toast ${messageError ? "toast-error" : ""}`} role={messageError ? "alert" : "status"}>{message}</div>}
         {!me && <div className="select-card">サインインを確認しています…</div>}
         {me && !me.active && <div className="select-card"><h2>利用登録が必要です</h2><p>本人確認後、下の登録用IDを開発者に伝えてください。登録が完了するまでは作業内容を閲覧できません。</p><div className="registration-id"><span>登録用ID</span><code>{me.id}</code>{button("IDをコピー", async () => { try { await navigator.clipboard.writeText(me.id); setMessage("登録用IDをコピーしました"); } catch { setMessage("コピーできませんでした。IDを選択してコピーしてください"); } }, "outline compact")}</div></div>}
         {me?.active && <>
-{tab === "today" && <><div className="date-card"><div><small>作業日</small><strong>{selected?.day || today}</strong></div><div><small>開始予定 / 実開始</small><strong>9:55 / {displayStart(draft?.startedAt || "")}</strong></div></div><section className="section"><h2>作業する人</h2><p className="section-copy">参加するスタッフと職員を入力します。作業開始時刻は全体で1回記録し、各清掃作業は同時進行できます。</p>{selected && draft ? <>{field("スタッフ人数", <select disabled={readOnly} value={staffCount} onChange={e => { const n = Number(e.target.value); setStaffCount(n); mutate(d => { d.staffNames = Array.from({ length: n }, (_, i) => d.staffNames[i] || ""); }); }}>{[1,2,3,4,5].map(n => <option key={n} value={n}>{n}人</option>)}</select>)}<div className="stack">{Array.from({ length: staffCount }, (_, i) => <div key={i}>{field(`スタッフ ${i+1}`, <StaffNameInput label={`スタッフ ${i+1}`} value={draft.staffNames[i] || ""} history={staffHistory} disabled={readOnly} onFocus={current => { staffNameBeforeEdit.current[i] = current; }} onChange={value => { mutate(d => { d.staffNames[i] = value; }); }} onBlur={value => { const before = staffNameBeforeEdit.current[i]; delete staffNameBeforeEdit.current[i]; if (before !== undefined && before !== value) mutate(d => { renameStaff(d, i, value, before); }); }} onSelectHistory={value => { const before = staffNameBeforeEdit.current[i] ?? (draft.staffNames[i] || ""); delete staffNameBeforeEdit.current[i]; mutate(d => { renameStaff(d, i, value, before); }); }}/>)}</div>)}</div>{field("本日の担当職員", canEditLeadName ? <input value={leadNameInput} maxLength={80} placeholder="氏名を入力" disabled={busy} onChange={e => setLeadNameInput(e.target.value)}/> : <input value={draft.leadName} readOnly title={draft.leadNameLocked ? "本日の担当職員名は確定済みです" : "担当職員は作成者に固定"}/>)}<p className="tiny">{canEditLeadName ? `※ 表示名を変更するとアカウントの表示名と本日の担当職員に反映されます。「${selected.data.startedAt ? "清掃範囲へ進む" : "作業を開始する"}」を押すと確定し、本日中は担当職員名を変更できなくなります。` : draft.leadNameLocked ? "本日の担当職員名は確定済みのため、本日中は変更できません。（入力をリセットすると再設定できます）" : "担当職員は作成者に固定されます。"}</p>{items.filter(x => x.day === today && x.id !== selected.id).map(item => <button key={item.id} className="archive-row" onClick={() => open(item.id)}><span><small>{item.day}</small><strong>他職員の作業</strong><em>{statusLabel(item.status)}</em></span><span>→</span></button>)}</> : <>{field("スタッフ人数", <select value={staffCount} onChange={e => { const n = Number(e.target.value); setStaffCount(n); setNewDayStaff(names => Array.from({length:n}, (_,i) => names[i] || "")); }}>{[1,2,3,4,5].map(n => <option key={n} value={n}>{n}人</option>)}</select>)}<div className="stack">{Array.from({length:staffCount}, (_,i) => <div key={i}>{field(`スタッフ ${i+1}`, <StaffNameInput label={`スタッフ ${i+1}`} value={newDayStaff[i] || ""} history={staffHistory} onChange={value => { setNewDayStaff(names => { const next = [...names]; next[i] = value; return next; }); }}/>)}</div>)}</div>{field("本日の担当職員", <input value={leadNameInput} maxLength={80} placeholder="氏名を入力" disabled={busy} onChange={e => setLeadNameInput(e.target.value)}/>)}<p className="tiny">※ 表示名を変更するとアカウントの表示名と本日の担当職員に反映されます。「作業を開始する」を押すと確定し、本日中は担当職員名を変更できなくなります。</p>{items.filter(x => x.day === today && x.owner_id !== me.id).map(item => <button key={item.id} className="archive-row" onClick={() => open(item.id)}><span><small>{item.day}</small><strong>他職員の作業</strong><em>{statusLabel(item.status)}</em></span><span>→</span></button>)}</>}</section><div className="secondary-links chatwork-settings-link">{button("設定・記録アーカイブ・Chatwork連携", showSettings, "text")}{showConnectionNotice(delivery) && <span className="chatwork-link-callout" role="status">{connectionMessage(delivery)}</span>}</div></>}
+{tab === "today" && <><div className="date-card"><div><small>作業日</small><strong>{selected?.day || today}</strong></div><div><small>開始予定 / 実開始</small><div className="date-card-start-row"><strong>9:55 / {displayStart(draft?.startedAt || "")}</strong>{selected && draft?.startedAt && canEdit && <TimeDrumPicker label="実開始時刻" ariaLabel="実開始時刻を編集" value={displayStart(draft.startedAt)} disabled={readOnly} allowClear={false} triggerText="編集" triggerClassName="date-card-edit-btn" showIcon={false} onChange={val => { const iso = buildStartedAtIso(selected.day, val); if (iso) mutate(d => { d.startedAt = iso; }); }}/>}</div></div></div><section className="section"><h2>作業する人</h2><p className="section-copy">参加するスタッフと職員を入力します。作業開始時刻は全体で1回記録し、各清掃作業は同時進行できます。</p>{selected && draft ? <>{field("スタッフ人数", <select disabled={readOnly} value={staffCount} onChange={e => { const n = Number(e.target.value); setStaffCount(n); mutate(d => { d.staffNames = Array.from({ length: n }, (_, i) => d.staffNames[i] || ""); }); }}>{[1,2,3,4,5].map(n => <option key={n} value={n}>{n}人</option>)}</select>)}<div className="stack">{Array.from({ length: staffCount }, (_, i) => <div key={i}>{field(`スタッフ ${i+1}`, <StaffNameInput label={`スタッフ ${i+1}`} value={draft.staffNames[i] || ""} history={staffHistory} disabled={readOnly} onFocus={current => { staffNameBeforeEdit.current[i] = current; }} onChange={value => { mutate(d => { d.staffNames[i] = value; }); }} onBlur={value => { const before = staffNameBeforeEdit.current[i]; delete staffNameBeforeEdit.current[i]; if (before !== undefined && before !== value) mutate(d => { renameStaff(d, i, value, before); }); }} onSelectHistory={value => { const before = staffNameBeforeEdit.current[i] ?? (draft.staffNames[i] || ""); delete staffNameBeforeEdit.current[i]; mutate(d => { renameStaff(d, i, value, before); }); }}/>)}</div>)}</div>{field("本日の担当職員", canEditLeadName ? <input value={leadNameInput} maxLength={80} placeholder="氏名を入力" disabled={busy} onChange={e => setLeadNameInput(e.target.value)}/> : <input value={draft.leadName} readOnly title={draft.leadNameLocked ? "本日の担当職員名は確定済みです" : "担当職員は作成者に固定"}/>)}<p className="tiny">{canEditLeadName ? `※ 表示名を変更するとアカウントの表示名と本日の担当職員に反映されます。「${selected.data.startedAt ? "清掃範囲へ進む" : "作業を開始する"}」を押すと確定し、本日中は担当職員名を変更できなくなります。` : draft.leadNameLocked ? "本日の担当職員名は確定済みのため、本日中は変更できません。（入力をリセットすると再設定できます）" : "担当職員は作成者に固定されます。"}</p>{items.filter(x => x.day === today && x.id !== selected.id).map(item => <button key={item.id} className="archive-row" onClick={() => open(item.id)}><span><small>{item.day}</small><strong>他職員の作業</strong><em>{statusLabel(item.status)}</em></span><span>→</span></button>)}</> : <>{field("スタッフ人数", <select value={staffCount} onChange={e => { const n = Number(e.target.value); setStaffCount(n); setNewDayStaff(names => Array.from({length:n}, (_,i) => names[i] || "")); }}>{[1,2,3,4,5].map(n => <option key={n} value={n}>{n}人</option>)}</select>)}<div className="stack">{Array.from({length:staffCount}, (_,i) => <div key={i}>{field(`スタッフ ${i+1}`, <StaffNameInput label={`スタッフ ${i+1}`} value={newDayStaff[i] || ""} history={staffHistory} onChange={value => { setNewDayStaff(names => { const next = [...names]; next[i] = value; return next; }); }}/>)}</div>)}</div>{field("本日の担当職員", <input value={leadNameInput} maxLength={80} placeholder="氏名を入力" disabled={busy} onChange={e => setLeadNameInput(e.target.value)}/>)}<p className="tiny">※ 表示名を変更するとアカウントの表示名と本日の担当職員に反映されます。「作業を開始する」を押すと確定し、本日中は担当職員名を変更できなくなります。</p>{items.filter(x => x.day === today && x.owner_id !== me.id).map(item => <button key={item.id} className="archive-row" onClick={() => open(item.id)}><span><small>{item.day}</small><strong>他職員の作業</strong><em>{statusLabel(item.status)}</em></span><span>→</span></button>)}</>}</section><div className="secondary-links chatwork-settings-link">{button("設定・記録アーカイブ・Chatwork連携", showSettings, "text")}{showConnectionNotice(delivery) && <span className="chatwork-link-callout" role="status">{connectionMessage(delivery)}</span>}</div></>}
         {tab === "scope" && draft && <div className="section inline-setup"><section className="section"><h2>作業する人</h2>{field("スタッフ人数", <select disabled={readOnly} value={staffCount} onChange={e => { const n = Number(e.target.value); setStaffCount(n); mutate(d => { d.staffNames = Array.from({ length: n }, (_, i) => d.staffNames[i] || ""); }); }}>{[1,2,3,4,5].map(n => <option key={n} value={n}>{n}人</option>)}</select>)}<div className="stack">{Array.from({ length: staffCount }, (_, i) => <div key={i}>{field(`スタッフ ${i+1}`, <StaffNameInput label={`スタッフ ${i+1}`} value={draft.staffNames[i] || ""} history={staffHistory} disabled={readOnly} onFocus={current => { staffNameBeforeEdit.current[i] = current; }} onChange={value => { mutate(d => { d.staffNames[i] = value; }); }} onBlur={value => { const before = staffNameBeforeEdit.current[i]; delete staffNameBeforeEdit.current[i]; if (before !== undefined && before !== value) mutate(d => { renameStaff(d, i, value, before); }); }} onSelectHistory={value => { const before = staffNameBeforeEdit.current[i] ?? (draft.staffNames[i] || ""); delete staffNameBeforeEdit.current[i]; mutate(d => { renameStaff(d, i, value, before); }); }}/>)}</div>)}</div>{field("本日の担当職員", <input value={draft.leadName} readOnly title="本日の担当職員名は確定済みです"/>)}<p className="tiny">本日の担当職員名は確定済みのため、本日中は変更できません。</p></section><p className="lead-copy">客室と清掃対象を選びます。初期値はトイレ2箇所・シャワー3箇所です。</p><section className="section"><div className="section-title"><h2>客室</h2>{badge(`${draft.roomCodes.length}室`, "soft")}</div><div className="stack">{ROOM_CODES.map(code => { const room = draft.rooms[code]; const meta = roomMeta[code]; const capacity = meta?.capacity || 5; const total = room.adults + room.children; return <div className="select-card" key={code}><label className="select-head"><input type="checkbox" disabled={readOnly} checked={draft.roomCodes.includes(code)} onChange={e => mutate(d => { d.roomCodes = e.target.checked ? [...d.roomCodes, code].sort() : d.roomCodes.filter(x => x !== code); })}/><span className="select-card-title">{code}号室</span><span className="meta">定員{capacity}名</span></label><div className="bed-label">{meta?.beds || ""}</div>{draft.roomCodes.includes(code) && <div className="room-stay"><div className="number-pair"><GuestCountPicker roomCode={code} label="大人" value={room.adults} max={capacity} disabled={readOnly} onChange={value => mutate(d => { updateRoomOccupancy(d, code, value, d.rooms[code].children); })}/><GuestCountPicker roomCode={code} label="子ども" value={room.children} max={capacity} disabled={readOnly} onChange={value => mutate(d => { updateRoomOccupancy(d, code, d.rooms[code].adults, value); })}/></div>{field("作業種別", <select value={room.type} disabled={readOnly} onChange={e => mutate(d => { d.rooms[code].type = e.target.value as RoomType; delete d.roomAnswers[code]; if(d.bedmakingExceptions) delete d.bedmakingExceptions[code]; })}>{Object.entries(typeLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select>)}{total === 0 && <div className="no-stay-notice" role="status"><strong>宿泊なし</strong><small>大人・子どもがともに0人のため、宿泊なしとして扱います。</small></div>}{(code === "204" || code === "206") && total > 0 && <div className="subnote">EXベッド：{extraBedRequired(code, room) ? "使用あり" : "使用なし"}（宿泊人数から自動判定）</div>}{total !== 0 && <div className={`subnote ${total < 0 || total > capacity ? "error" : ""}`}>{total >= 0 && total <= capacity ? `合計 ${total} 名 · 定員 ${capacity} 名` : `合計は0〜${capacity}名で入力してください`}</div>}</div>}</div>; })}</div></section><section className="section"><div className="section-title"><h2>トイレ・シャワー</h2><span className="tiny">本日の対象数</span></div>{drum("toiletTarget", "トイレ", 2)}{drum("showerTarget", "シャワー", 3)}</section><div className="info-strip">洗面台、ラウンジ、客室廊下、階段・玄関、洗面周り廊下は毎回対象です。</div></div>}
         {tab === "checks" && draft && <>
+          {selected && draft.startedAt && <div className="start-time-card"><div className="start-time-card-label"><strong>実開始時刻</strong><small>予定 9:55</small></div><div className="start-time-card-picker"><TimeDrumPicker label="実開始時刻" ariaLabel="実開始時刻を修正" value={displayStart(draft.startedAt)} disabled={readOnly} allowClear={false} onChange={val => { const iso = buildStartedAtIso(selected.day, val); if (iso) mutate(d => { d.startedAt = iso; }); }}/></div></div>}
           {!!selected?.reports.length && (selected.hasChangesSinceReport || dirty) && <div className="notice mini"><strong>現在の編集は報告版に未反映です</strong><span>変更を確認して新版を作成してください。</span></div>}
           {missingForReport(draft).length > 0 && <details className="missing-list missing-top"><summary><strong>未完了 {missingForReport(draft).length}件</strong></summary><div className="missing-shortcuts">{[...new Set(missingForReport(draft))].map(label => <button type="button" key={label} onClick={() => jumpToMissing(label)}>{label} →</button>)}</div></details>}
           <div className="top-actions">{button("スタッフ・清掃範囲を編集", () => { void next("scope"); }, "text compact")}{button("設定", showSettings, "text compact")}{me.role === "field" && button("マニュアル変更申請", showMaster, "text compact")}</div>
           <div className="room-switch"><div className="section-title"><h2>客室チェック</h2>{badge(`${draft.roomCodes.length}室`, "soft")}</div>{draft.roomCodes.length === 0 ? <div className="empty-small">本日の対象客室はありません。客室向けの作業カードと確認欄は表示されません。</div> : <><div className="room-tabs" role="group" aria-label="確認する客室">{draft.roomCodes.map(code => { const defects = draft.defects.some(d => d.roomCode === code && d.status === "open"); const unperformed = !!draft.bedmakingExceptions?.[code]; const incomplete = missingRoom(code); return <button key={code} className={`room-tab ${focusRoom === code ? "active" : ""} ${!incomplete && !unperformed ? "done" : ""} ${unperformed && !defects ? "unperformed" : ""} ${defects ? "defect" : ""}`} aria-pressed={focusRoom === code} onClick={() => setFocusRoom(code)}><strong>{code}</strong>{defects ? <small>不備{unperformed ? "・ベッドメイク未実施" : ""}</small> : unperformed ? <small>ベッドメイク未実施{incomplete ? "・未完了" : ""}</small> : incomplete ? <small>未完了</small> : <span className="room-tab-check" role="img" aria-label="完了">✓</span>}</button>; })}</div>{draft.roomCodes.includes(focusRoom) && <article className="room-panel"><div className="room-panel-head"><div><span className="card-kicker">GUEST ROOM</span><h3>{focusRoom}号室</h3><p>{typeLabels[draft.rooms[focusRoom].type]} · 大人{draft.rooms[focusRoom].adults}名 / 子ども{draft.rooms[focusRoom].children}名</p></div>{badge(missingRoom(focusRoom) ? "確認中" : "確認完了", missingRoom(focusRoom) ? "soft" : "good")}</div><p className="room-bed">{roomMeta[focusRoom]?.beds} · 定員{roomMeta[focusRoom]?.capacity}名{draft.rooms[focusRoom].adults + draft.rooms[focusRoom].children === 0 ? " · 宿泊なし" : <> · アメニティ設置：{roomAmenityPlacement(draft.rooms[focusRoom])}</>}</p>{roomAmenityItems(draft.rooms[focusRoom]).length > 0 && <div className="room-amenity">{roomAmenityItems(draft.rooms[focusRoom]).join(" ／ ")}</div>}<p className="tiny">気づきは下の備考へ、報告を止める問題は該当項目で不備登録します。</p>{draft.rooms[focusRoom].adults + draft.rooms[focusRoom].children === 0 && draft.rooms[focusRoom].type === "stay_amenities_only" && <p className="empty-small">宿泊なしのため個別の客室チェックはありません。職員の最終確認を行ってください。</p>}{["清掃", "アメニティ"].map(group => { const keys = roomCheckKeys(draft.rooms[focusRoom]).filter(k => (group === "アメニティ") === ["adult_slippers","child_slippers","toothbrushes","placement","amenities_message","arrival_placement_confirm","arrival_placement_room"].includes(k)); return keys.length > 0 && <div className="room-check-group" key={group}><h4>{group}</h4>{keys.map(key => { const activeDefect = draft.defects.find(d => d.roomCode === focusRoom && d.itemCode === key && d.status === "open"); const resolved = draft.defects.filter(d => d.roomCode === focusRoom && d.itemCode === key && d.status === "resolved").length; return <div className="check-with-defect" key={key}><label className="task-row"><input type="checkbox" disabled={readOnly || (key === "bedmaking" && !!draft.bedmakingExceptions?.[focusRoom])} checked={draft.roomAnswers[focusRoom]?.type === draft.rooms[focusRoom].type && !!draft.roomAnswers[focusRoom]?.checks[key]} onChange={e => setRoomAnswer(focusRoom, key, e.target.checked)}/><span><span className="task-box">✓</span>{key === "bedmaking" ? bedmakingLabel(focusRoom, draft.rooms[focusRoom]) : checkLabels[key] || key}</span></label>{!draft.roomAnswers[focusRoom]?.checks[key] && !(key === "bedmaking" && !!draft.bedmakingExceptions?.[focusRoom]) && <span className="field-error">確認してください</span>}{(activeDefect || resolved > 0) && <div className="defect-actions">{activeDefect && <div className="defect-note"><strong>未解消の不備</strong><span>{activeDefect.description}</span>{button("解消済みにする", () => mutate(d => { const item = d.defects.find(x => x.id === activeDefect.id); if (item) { item.status = "resolved"; item.resolvedAt = new Date().toISOString(); } }), "outline compact", readOnly)}</div>}{resolved > 0 && <small>解消履歴 {resolved}件</small>}</div>}</div>; })}</div>; })}{draft.defects.filter(d => d.roomCode === focusRoom && d.status === "open" && !roomCheckKeys(draft.rooms[focusRoom]).includes(d.itemCode)).map(defect => <div className="defect-note" key={defect.id}><strong>対象変更前の未解消不備</strong><span>{checkLabels[defect.itemCode] || defect.itemCode}：{defect.description}</span>{button("解消済みにする", () => mutate(d => { const item = d.defects.find(x => x.id === defect.id); if (item) { item.status = "resolved"; item.resolvedAt = new Date().toISOString(); } }), "outline compact", readOnly)}</div>)}{(draft.rooms[focusRoom].type === "checkout" || draft.rooms[focusRoom].type === "stay_cleaning") && <div className="notice mini bed-exception-form"><label className="approval-check"><input type="checkbox" disabled={readOnly} checked={!!draft.bedmakingExceptions?.[focusRoom]} onChange={e=>mutate(d=>{d.bedmakingExceptions ||= {}; if(e.target.checked){d.bedmakingExceptions[focusRoom]={reason:'',detail:'',action:''}; if(d.roomAnswers[focusRoom]){d.roomAnswers[focusRoom]!.checks.bedmaking=false;d.roomAnswers[focusRoom]!.finalConfirmed=false;}}else delete d.bedmakingExceptions[focusRoom];})}/>この客室のベッドメイクは未実施</label></div>}<div className="room-final"><label className="task-row"><input type="checkbox" disabled={readOnly} checked={!!draft.roomAnswers[focusRoom]?.finalConfirmed} onChange={e => mutate(d => { const answer = d.roomAnswers[focusRoom] || { type: d.rooms[focusRoom].type, checks: {}, finalConfirmed: false }; answer.finalConfirmed = e.target.checked; d.roomAnswers[focusRoom] = answer; })}/><span><span className="task-box">✓</span>職員の最終確認</span></label>{!draft.roomAnswers[focusRoom]?.finalConfirmed && <span className="field-error">最終確認をしてください</span>}<small>{draft.bedmakingExceptions?.[focusRoom] ? "確認内容：室内セットの確認" : "エアコンを消し、窓を閉めたことを確認"}</small>{button("不備を登録", () => openDefect(focusRoom), "text compact defect-register", readOnly || roomCheckKeys(draft.rooms[focusRoom]).every(key => draft.defects.some(d => d.roomCode === focusRoom && d.itemCode === key && d.status === "open")))}</div>{draft.defects.some(d => d.roomCode === focusRoom && d.status === "open") && <p className="inline-error">未解消不備があります。解消後は該当項目と最終確認をやり直してください。</p>}</article>}</>}</div>
-          {taskSections.map(section => { const sectionTasks = active.filter(section.matches); if (!sectionTasks.length) return null; return <section className="section task-section" data-task-section={section.key} data-unit={section.dataUnit} key={section.key}><div className="section-title"><h2>{section.title}</h2>{badge(section.badgeText, "soft")}</div>{sectionTasks.map(task => { const p = draft.tasks[task.id]; const allTargetRooms = taskTargetRooms(draft, task.id); const targetRooms = task.id === "bedmaking" ? allTargetRooms.filter(code => !draft.bedmakingExceptions?.[code]) : allTargetRooms; const target = targetRooms.length ? task.id === "bedmaking" ? `対象 ${targetRooms.map(code => `${code}号室${extraBedRequired(code, draft.rooms[code]) ? "（EX）" : ""}`).join("・")}` : `対象 ${targetRooms.join("・")}号室` : task.id === "showers" ? `対象 ${draft.showerTarget}箇所` : task.id === "toilets" ? `対象 ${draft.toiletTarget}箇所` : ""; const candidates = [...new Set([...draft.staffNames.filter(Boolean), draft.leadName, ...p.assignees])]; const timeInvalid = (!!p.startedAt !== !!p.finishedAt) || (!!p.startedAt && !!p.finishedAt && p.startedAt > p.finishedAt); const timeReady = (!!p.startedAt && !!p.finishedAt && !timeInvalid) || !!p.timeNote; const cardReady = p.assignees.length > 0 && timeReady && !timeInvalid; return <Fragment key={task.id}><article data-task-id={task.id} className={`work-task ${cardReady ? "done" : ""}`}><div className="work-task-head"><div><h3>{task.label}</h3>{target && <small>{target}</small>}</div><div className="task-progress-status">{badge(cardReady ? "入力済み" : "未入力", cardReady ? "good" : "soft")}</div></div><div className="micro-label">担当者</div>{!p.assignees.length && <span className="field-error">担当者を選択してください</span>}<select className="task-assignee-select" aria-label={`${task.label}の担当者`} value={p.assignees[0] || ""} disabled={readOnly} onChange={e => { const val = e.target.value; mutateTask(d => { d.tasks[task.id].assignees = val ? [val] : []; d.tasks[task.id].assigneeCustomized = true; }); }}>{!p.assignees[0] && <option value="">担当者を選ぶ</option>}{candidates.map(name => <option key={name} value={name}>{name === draft.leadName ? `職員：${name}` : name}</option>)}</select><div className="batch-time-inputs"><div className="time-field"><span className="field-label">開始</span><TimeDrumPicker label={`${task.label}（開始）`} ariaLabel={`${task.label}の開始時刻`} value={p.startedAt} disabled={readOnly} onChange={val => { mutateTask(d => { const t = d.tasks[task.id]; t.startedAt = val; t.timeUnrecorded = false; t.completed = !!(t.startedAt && t.finishedAt); }); }}/></div><div className="time-field"><span className="field-label">終了</span><TimeDrumPicker label={`${task.label}（終了）`} ariaLabel={`${task.label}の終了時刻`} value={p.finishedAt} disabled={readOnly} onChange={val => { mutateTask(d => { const t = d.tasks[task.id]; t.finishedAt = val; t.timeUnrecorded = false; t.completed = !!(t.startedAt && t.finishedAt); }); }}/></div></div>{timeInvalid && <span className="field-error">開始時刻と終了時刻を確認してください</span>}{!timeInvalid && !timeReady && <span className="field-error">開始・終了時刻（またはメモ）を入力してください</span>}<label className="task-note">時間・進め方のメモ<input value={p.timeNote} disabled={readOnly} placeholder="例：ベッドメイク後の部屋から随時" onChange={e => { const value = e.target.value; editedTaskNotesRef.current.add(task.id); mutate(d => { d.tasks[task.id].timeNote = value; }); }} onBlur={() => { if (editedTaskNotesRef.current.delete(task.id)) void save(); }}/></label></article></Fragment>; })}</section>; })}
-          <section className="section shared-fields"><div className="section-title"><h2>共通の記録</h2>{badge("報告に反映", "soft")}</div>{field("休憩は取れましたか？", <div className="segmented">{(["yes","no"] as const).map(value => <label key={value}><input type="radio" name="break" disabled={readOnly} checked={draft.breakAnswer === value} onChange={() => mutate(d => { d.breakAnswer = value; })}/><span>{value === "yes" ? "はい" : "いいえ"}</span></label>)}</div>)}{!draft.breakAnswer && <span className="field-error">休憩の有無を選択してください</span>}{field("休憩開始", <TimeDrumPicker label="休憩開始" ariaLabel="休憩開始時刻" value={draft.breakStart} disabled={readOnly} onChange={val => mutate(d => { d.breakStart = val; })}/>)}{field("休憩終了", <TimeDrumPicker label="休憩終了" ariaLabel="休憩終了時刻" value={draft.breakEnd} disabled={readOnly} onChange={val => mutate(d => { d.breakEnd = val; })}/>)}{draft.breakStart && draft.breakEnd && draft.breakStart > draft.breakEnd && <span className="field-error">休憩終了時刻を開始時刻以降にしてください</span>}<div>{field("所感・課題", <textarea value={draft.notes} disabled={readOnly} onChange={e => mutate(d => { d.notes = e.target.value; })}/>)}</div><div>{field("リネン類および備品に関するメモ", <textarea value={resolvedLinenEquipmentMemo(draft)} disabled={readOnly} onChange={e => mutate(d => { d.linenEquipmentMemo = e.target.value; d.keyMemo = ""; d.sheetMemo = ""; })}/>)}</div><div className="photo-actions"><label className="button outline compact upload">写真を撮る<input type="file" accept="image/*" capture="environment" hidden disabled={readOnly} onChange={e => { if (e.target.files?.[0]) void upload(e.target.files[0]); e.target.value = ""; }}/></label><label className="button outline compact upload">画像を選ぶ<input type="file" accept="image/jpeg,image/png,image/webp" hidden disabled={readOnly} onChange={e => { if (e.target.files?.[0]) void upload(e.target.files[0]); e.target.value = ""; }}/></label></div>{selected?.images.filter(image => draft.imageIds.includes(image.id)).length ? <div className="photo-grid">{selected.images.filter(image => draft.imageIds.includes(image.id)).map(image => <div className="photo" key={image.id}><img src={`/api/works/${selected.id}/images/${image.id}`} alt={image.file_name}/><button aria-label="画像を作業から外す" disabled={readOnly} onClick={() => mutate(d => { d.imageIds = d.imageIds.filter(x => x !== image.id); })}>×</button></div>)}</div> : <p className="tiny">添付画像はありません。</p>}</section>
+          {taskSections.map(section => { const sectionTasks = active.filter(section.matches); if (!sectionTasks.length) return null; return <section className="section task-section" data-task-section={section.key} data-unit={section.dataUnit} key={section.key}><div className="section-title"><h2>{section.title}</h2>{badge(section.badgeText, "soft")}</div>{sectionTasks.map(task => { const p = draft.tasks[task.id]; const allTargetRooms = taskTargetRooms(draft, task.id); const targetRooms = task.id === "bedmaking" ? allTargetRooms.filter(code => !draft.bedmakingExceptions?.[code]) : allTargetRooms; const target = targetRooms.length ? task.id === "bedmaking" ? `対象 ${targetRooms.map(code => `${code}号室${extraBedRequired(code, draft.rooms[code]) ? "（EX）" : ""}`).join("・")}` : `対象 ${targetRooms.join("・")}号室` : task.id === "showers" ? `対象 ${draft.showerTarget}箇所` : task.id === "toilets" ? `対象 ${draft.toiletTarget}箇所` : ""; const candidates = [...new Set([...draft.staffNames.filter(Boolean), draft.leadName, ...p.assignees])]; const assigneeRows = p.assignees.length ? p.assignees : [""]; const remainingCandidates = candidates.filter(name => !p.assignees.includes(name)); const timeInvalid = (!!p.startedAt !== !!p.finishedAt) || (!!p.startedAt && !!p.finishedAt && p.startedAt > p.finishedAt); const timeReady = (!!p.startedAt && !!p.finishedAt && !timeInvalid) || !!p.timeNote; const cardReady = p.assignees.length > 0 && timeReady && !timeInvalid; return <Fragment key={task.id}><article data-task-id={task.id} className={`work-task ${cardReady ? "done" : ""}`}><div className="work-task-head"><div><h3>{task.label}</h3>{target && <small>{target}</small>}</div><div className="task-progress-status">{badge(cardReady ? "入力済み" : "未入力", cardReady ? "good" : "soft")}</div></div><div className="micro-label">担当者</div>{!p.assignees.length && <span className="field-error">担当者を選択してください</span>}<div className="task-assignee-list">{assigneeRows.map((selectedName, idx) => { const rowOptions = candidates.filter(name => name === selectedName || !p.assignees.includes(name)); return <div className="task-assignee-row" key={`${task.id}-assignee-${idx}`}><select className="task-assignee-select" aria-label={idx === 0 ? `${task.label}の担当者` : `${task.label}の担当者${idx + 1}`} value={selectedName} disabled={readOnly} onChange={e => { const val = e.target.value; mutateTask(d => { const current = [...d.tasks[task.id].assignees]; if (idx < current.length) { if (val) current[idx] = val; else current.splice(idx, 1); } else if (val) { current.push(val); } d.tasks[task.id].assignees = [...new Set(current.filter(Boolean))]; d.tasks[task.id].assigneeCustomized = true; }); }}>{!selectedName && <option value="">担当者を選ぶ</option>}{rowOptions.map(name => <option key={name} value={name}>{name === draft.leadName ? `職員：${name}` : name}</option>)}</select>{p.assignees.length > 1 && <button type="button" className="task-assignee-remove" aria-label={`${task.label}の担当者${idx + 1}を外す`} disabled={readOnly} onClick={() => mutateTask(d => { d.tasks[task.id].assignees = d.tasks[task.id].assignees.filter((_, i) => i !== idx); d.tasks[task.id].assigneeCustomized = true; })}>×</button>}</div>; })}{p.assignees.length > 0 && remainingCandidates.length > 0 && p.assignees.length < 6 && <button type="button" className="button outline compact task-assignee-add" disabled={readOnly} onClick={() => mutateTask(d => { const nextName = candidates.find(name => !d.tasks[task.id].assignees.includes(name)); if (nextName && d.tasks[task.id].assignees.length < 6) { d.tasks[task.id].assignees = [...d.tasks[task.id].assignees, nextName]; d.tasks[task.id].assigneeCustomized = true; } })}>＋ 担当者を追加</button>}</div><div className="batch-time-inputs"><div className="time-field"><span className="field-label">開始</span><TimeDrumPicker label={`${task.label}（開始）`} ariaLabel={`${task.label}の開始時刻`} value={p.startedAt} disabled={readOnly} onChange={val => { mutateTask(d => { const t = d.tasks[task.id]; t.startedAt = val; t.timeUnrecorded = false; t.completed = !!(t.startedAt && t.finishedAt); }); }}/></div><div className="time-field"><span className="field-label">終了</span><TimeDrumPicker label={`${task.label}（終了）`} ariaLabel={`${task.label}の終了時刻`} value={p.finishedAt} disabled={readOnly} onChange={val => { mutateTask(d => { const t = d.tasks[task.id]; t.finishedAt = val; t.timeUnrecorded = false; t.completed = !!(t.startedAt && t.finishedAt); }); }}/></div></div>{timeInvalid && <span className="field-error">開始時刻と終了時刻を確認してください</span>}{!timeInvalid && !timeReady && <span className="field-error">開始・終了時刻（またはメモ）を入力してください</span>}<label className="task-note">時間・進め方のメモ<input value={p.timeNote} disabled={readOnly} placeholder="例：ベッドメイク後の部屋から随時" onChange={e => { const value = e.target.value; mutate(d => { d.tasks[task.id].timeNote = value; }); }}/></label></article></Fragment>; })}</section>; })}
+          <section className="section shared-fields"><div className="section-title"><h2>共通の記録</h2>{badge("報告に反映", "soft")}</div>{field("休憩は取れましたか？", <div className="segmented">{(["yes","no"] as const).map(value => <label key={value}><input type="radio" name="break" disabled={readOnly} checked={draft.breakAnswer === value} onChange={() => mutate(d => { d.breakAnswer = value; })}/><span>{value === "yes" ? "はい" : "いいえ"}</span></label>)}</div>)}{!draft.breakAnswer && <span className="field-error">休憩の有無を選択してください</span>}<div className="field"><span className="field-label">休憩開始</span><TimeDrumPicker label="休憩開始" ariaLabel="休憩開始時刻" value={draft.breakStart} disabled={readOnly} onChange={val => mutate(d => { d.breakStart = val; })}/></div><div className="field"><span className="field-label">休憩終了</span><TimeDrumPicker label="休憩終了" ariaLabel="休憩終了時刻" value={draft.breakEnd} disabled={readOnly} onChange={val => mutate(d => { d.breakEnd = val; })}/></div>{draft.breakStart && draft.breakEnd && draft.breakStart > draft.breakEnd && <span className="field-error">休憩終了時刻を開始時刻以降にしてください</span>}<div>{field("所感・課題", <textarea value={draft.notes} disabled={readOnly} onChange={e => mutate(d => { d.notes = e.target.value; })}/>)}</div><div>{field("リネン類および備品に関するメモ", <textarea value={resolvedLinenEquipmentMemo(draft)} disabled={readOnly} onChange={e => mutate(d => { d.linenEquipmentMemo = e.target.value; d.keyMemo = ""; d.sheetMemo = ""; })}/>)}</div><div className="photo-actions"><label className="button outline compact upload">写真を撮る<input type="file" accept="image/*" capture="environment" hidden disabled={readOnly} onChange={e => { if (e.target.files?.[0]) void upload(e.target.files[0]); e.target.value = ""; }}/></label><label className="button outline compact upload">画像を選ぶ<input type="file" accept="image/jpeg,image/png,image/webp" hidden disabled={readOnly} onChange={e => { if (e.target.files?.[0]) void upload(e.target.files[0]); e.target.value = ""; }}/></label></div>{selected?.images.filter(image => draft.imageIds.includes(image.id)).length ? <div className="photo-grid">{selected.images.filter(image => draft.imageIds.includes(image.id)).map(image => <div className="photo" key={image.id}><img src={`/api/works/${selected.id}/images/${image.id}`} alt={image.file_name}/><button aria-label="画像を作業から外す" disabled={readOnly} onClick={() => mutate(d => { d.imageIds = d.imageIds.filter(x => x !== image.id); })}>×</button></div>)}</div> : <p className="tiny">添付画像はありません。</p>}</section>
         </>}
         {tab === "report" && selected && <ReportPreviewView selected={selected} draft={draft} meId={me.id} format={format} preview={preview} canEdit={canEdit} dirty={dirty} busy={busy} onFormatChange={setFormat} onEditReport={body => { setReportEdit(body); setModal("report-edit"); }} onBeginReport={() => { void beginReport(); }} />}
-        {tab === "result" && selected && <ReportResultView workId={selected.id} latestReportId={selected.reports[0]?.id} onEditNewVersion={() => setTab("checks")} onReturnToday={() => setTab("today")} />}
+        {tab === "result" && selected && <ReportResultView workId={selected.id} latestReportId={selected.reports[0]?.id} onEditNewVersion={() => { void next("checks"); }} onReturnToday={() => { void next("today"); }} />}
         {tab === "settings" && <>{me.role !== "field" && <section className="section"><h2>Chatwork送信先</h2><div className="detail-list"><div><span>現在のルーム名</span><strong>{delivery === null ? "確認できません" : delivery.roomName || "未設定"}</strong></div></div></section>}
           <section className="section"><h2>記録と管理</h2><div className="settings-links"><button onClick={() => { void showHistory(); }}><span>アーカイブを開く<small>前日の作業と報告版を見る</small></span><b>→</b></button>{me.role === "field" && <button onClick={showMaster}><span>マニュアル変更申請<small>承認申告と通知状態</small></span><b>→</b></button>}{<button onClick={() => openMenuTab("chatwork")}><span>Chatwork連携<small>送信元と報告ルームの設定</small></span><b>→</b></button>}<button onClick={() => openMenuTab("people")}><span>職員台帳<small>氏名と権限を確認・変更</small></span><b>→</b></button></div></section></>}
         {tab === "chatwork" && <ChatworkProductionSettings canManage canManageRoom={me.role === "field"} deliveryStatus={delivery} onUpdated={() => { call<DeliveryStatus>("report-delivery-settings").then(setDelivery).catch(() => setDelivery(null)); }}/>}
@@ -594,9 +655,9 @@ export default function CleaningApp({ signOutPath }: { signOutPath: string }) {
             <div className={`master-tutorial-focus ${masterTutorialStage === "steps" && masterTutorialSteps[masterTutorialStep]?.target === "submit" ? "active" : ""}`} data-master-tutorial="submit">{button("申請を記録", requestMasterChange, "outline", !masterRequest.reason.trim() || !masterRequest.approverName.trim() || !masterRequest.approved || masterTutorialStage !== "closed")}{masterTutorialBubble("submit")}</div>
           </section>
           <section className="section"><h2>2. 完成版を編集・確認</h2><p className="section-copy">通知だけでは新版を適用しません。編集と別職員による確認は連携後に有効になります。</p>{field("編集した職員", <input disabled placeholder="通知後に入力"/>)}{field("内容を確認した別職員", <input disabled placeholder="編集後に入力"/>)}</section>
-          <section className="section"><h2>現在の状態</h2><div className="status-line">{badge(masterChanges[0]?.status || "未申請", "soft")}</div><p className="tiny">確認が終わった翌日の0時（日本時間）から新規作業に適用する設計です。</p>{masterChanges.map(change => <div className="version-row" key={change.id}><span>{change.reason}</span>{badge(change.status)}</div>)}</section>
+          <section className="section"><h2>現在の状態</h2><div className="status-line">{badge(masterChanges[0]?.status ? masterChangeStatusLabel(masterChanges[0].status) : "未申請", "soft")}</div><p className="tiny">確認が終わった翌日の0時（日本時間）から新規作業に適用する設計です。</p>{masterChanges.map(change => <div className="version-row" key={change.id}><span>{change.reason}</span>{badge(masterChangeStatusLabel(change.status))}</div>)}</section>
         </>}
-        {conflict && <div className="warning" role="alert"><strong>別の画面でも変更されています</strong><p>同じ項目の変更は残す内容を選んでください。</p>{mergeConflicts.map(item => <div className="merge-choice" key={item.path}><strong>{item.path}</strong><label><input type="radio" name={`merge-${item.path}`} checked={mergeChoices[item.path] === "server"} onChange={() => setMergeChoices(current => ({ ...current, [item.path]: "server" }))}/>別の画面：{JSON.stringify(item.server)}</label><label><input type="radio" name={`merge-${item.path}`} checked={mergeChoices[item.path] === "local"} onChange={() => setMergeChoices(current => ({ ...current, [item.path]: "local" }))}/>この端末：{JSON.stringify(item.local)}</label></div>)}{mergeConflicts.length > 0 && button("選んだ内容を反映", () => { void resolveConflict(); }, "primary", mergeConflicts.some(item => !mergeChoices[item.path]))}{button("別の画面の内容を使う", () => { void discardLocal(); }, "outline")}</div>}
+        {conflict && <div className="warning" role="alert"><strong>別の画面でも入力されていますがどちらの結果を保存しますか？</strong><div className="conflict-actions">{button("別の画面", () => { void discardLocal(); }, "outline", busy)}{button("この画面", () => { void keepLocal(); }, "primary", busy)}</div></div>}
 
         </>}
       </div>{footer && <div className="bottom-bar">{footer}</div>}</main></div><div className="desktop-foot">KIIYA 見落としチェッカー</div>

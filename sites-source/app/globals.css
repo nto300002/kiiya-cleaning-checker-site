@@ -139,6 +139,8 @@
 .bulk-assignment small { flex-basis: 100%; color: #63786c; }
 .merge-choice { display: grid; gap: .5rem; padding: .75rem 0; border-top: 1px solid #ddd; }
 .merge-choice label { display: flex; gap: .4rem; overflow-wrap: anywhere; }
+.conflict-actions { display: flex; gap: 8px; margin-top: 12px; }
+.conflict-actions .button { flex: 1; }
 .footer-shortcuts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: .5rem; margin-bottom: .5rem; }
 .footer-shortcuts .button { width: 100%; }
 .header-menu{position:relative;z-index:20}
@@ -168,6 +170,12 @@
 .staff-name-option.selected{background:#e0f0e4;color:#205f45;font-weight:800}
 .staff-name-empty{padding:10px 12px;font-size:12px;color:#738679}
 .task-assignee-select{width:100%;border:1px solid #d3ded5;border-radius:9px;background:#fff;padding:10px 12px;min-height:44px;font-size:14px;color:#18332f;margin:6px 0 12px}
+.task-assignee-list{display:grid;gap:6px;margin:6px 0 12px}
+.task-assignee-row{display:flex;align-items:center;gap:6px}
+.task-assignee-row .task-assignee-select{margin:0;flex:1;min-width:0}
+.task-assignee-remove{flex:none;width:38px;min-height:44px;border:1px solid #d3ded5;border-radius:9px;background:#f7f9f5;color:#526b5c;font-size:16px;font-weight:700;display:grid;place-items:center}
+.task-assignee-remove:hover:not(:disabled){background:#eef3ec;color:#18332f}
+.task-assignee-add{justify-self:start;min-height:34px;padding:6px 11px;font-size:12px}
 .time-drum-trigger{width:100%;min-height:44px;padding:10px 12px;border:1px solid #d3ded5;border-radius:10px;background:#fff;color:#738679;font-size:14px;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left}
 .time-drum-trigger.filled{color:#18332f}
 .time-drum-trigger:hover:not(:disabled){border-color:#8eb7a3;background:#fbfdf9}
@@ -183,6 +191,20 @@
 .time-drum-colon{font-size:22px;font-weight:800;color:#18543f;padding-top:18px}
 .time-drum-actions{display:flex;align-items:center;gap:8px}
 .time-drum-actions .button:first-child{margin-right:auto}
+.time-drum-actions.no-clear{justify-content:flex-end}
+.time-drum-actions.no-clear .button:first-child{margin-right:0}
+.date-card-start-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.date-card-edit-btn{appearance:none;border:1px solid rgba(255,255,255,.45);border-radius:7px;background:rgba(255,255,255,.12);color:#fff;padding:4px 9px;font-size:11px;font-weight:700;line-height:1.2;white-space:nowrap}
+.date-card-edit-btn:hover:not(:disabled){background:rgba(255,255,255,.22)}
+.start-time-card{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#fff;border:1px solid #d9e5d9;border-radius:12px;padding:10px 14px;margin-bottom:14px}
+.start-time-card-label{display:flex;flex-direction:column;gap:2px}
+.start-time-card-label strong{font-size:13px;color:#18332f}
+.start-time-card-label small{font-size:11px;color:#6c7e74}
+.start-time-card-picker{min-width:136px}
+button.step{border:0;background:transparent;padding:0;cursor:pointer}
+button.step:disabled{cursor:default;opacity:1}
+button.step:not(:disabled):hover span{border-color:#123b36}
+button.step:not(:disabled):hover small{color:#123b36}
 .time-field{display:grid;gap:5px}
 .work-task .batch-time-inputs{grid-template-columns:repeat(2,minmax(0,1fr));margin:4px 0 8px}
 .back-hint-toggle{flex:none;width:32px;border:0;border-left:1px solid #cfdbcf;border-radius:0 10px 10px 0;background:#e8eee7;color:#164038;font-size:11px;font-weight:800}
