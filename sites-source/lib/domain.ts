@@ -262,6 +262,20 @@ export function assignUnassignedTasks(data: WorkData, name: string): void {
     if (!task.assignees.length && !task.assigneeCustomized && !task.startedAt && !task.finishedAt && !task.completed) task.assignees = [name];
   }
 }
+export const ROOM_CHECK_LABELS: Record<string, string> = {
+  adult_slippers: "大人用スリッパ",
+  child_slippers: "子ども用スリッパ",
+  toothbrushes: "歯ブラシ",
+  bedmaking: "ベッドメイク",
+  pillows: "枕",
+  roomclean: "部屋掃除",
+  sheets: "シーツ交換",
+  trash: "ごみ回収",
+  arrival_placement_confirm: "アメニティの設置場所：要確認（以前の項目）",
+  arrival_placement_room: "アメニティを室内にセット",
+  placement: "設置場所",
+  amenities_message: "アメニティとメッセージカード",
+};
 export function missingForReport(data: WorkData): string[] {
   const missing: string[] = [];
   if (!data.startedAt) missing.push("作業開始");
@@ -272,7 +286,7 @@ export function missingForReport(data: WorkData): string[] {
     const exception = data.bedmakingExceptions?.[code];
     const answer = data.roomAnswers[code];
     if (!answer || answer.type !== data.rooms[code].type) { missing.push(code + "号室の確認"); continue; }
-    for (const key of roomCheckKeys(data.rooms[code])) if (!answer.checks[key] && !(key === "bedmaking" && bedmakingExceptionValid(data,code))) missing.push(code + "号室: " + key);
+    for (const key of roomCheckKeys(data.rooms[code])) if (!answer.checks[key] && !(key === "bedmaking" && bedmakingExceptionValid(data,code))) missing.push(code + "号室: " + (ROOM_CHECK_LABELS[key] || key));
     if (!answer.finalConfirmed) missing.push(code + "号室の職員最終確認");
   }
   if (data.defects.some(d => d.status === "open" && data.roomCodes.includes(d.roomCode))) missing.push("未解消の不備");
@@ -289,7 +303,7 @@ export function missingForReport(data: WorkData): string[] {
     if (task.assignees.length === 0 || (!(task.startedAt && task.finishedAt) && !task.timeNote)) missing.push(taskInfo.label);
   }
   if (!data.breakAnswer) missing.push("休憩の回答");
-  if (data.breakStart && data.breakEnd && data.breakStart > data.breakEnd) missing.push("休憩時刻");
+  if ((!!data.breakStart !== !!data.breakEnd) || (data.breakStart && data.breakEnd && data.breakStart > data.breakEnd)) missing.push("休憩時刻");
   return missing;
 }
 export function workElapsedMinutes(data: WorkData): number | null {
