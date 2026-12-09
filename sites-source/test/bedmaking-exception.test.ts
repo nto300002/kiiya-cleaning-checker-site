@@ -61,6 +61,6 @@ test('arrival indoor placement requires a fresh check and retains previous answe
  w.roomAnswers['203']={type:'arrival_amenities_only',checks:{adult_slippers:true,toothbrushes:true,arrival_placement_confirm:true},finalConfirmed:true};
  w.defects=[{id:'old-defect',roomCode:'203',itemCode:'arrival_placement_confirm',description:'設置先未確認',status:'open',createdAt:'2026-11-10T00:00:00Z'}];
  const saved=cleanWork(w,w);assert.equal(saved.roomAnswers['203']?.checks.arrival_placement_confirm,true);assert.notEqual(saved.roomAnswers['203']?.checks.arrival_placement_room,true);
- assert.ok(missingForReport(saved).some(x=>x.includes('arrival_placement_room')));assert.ok(missingForReport(saved).includes('未解消の不備'));
+ assert.ok(missingForReport(saved).some(x=>x.includes('アメニティを室内にセット')));assert.ok(missingForReport(saved).includes('未解消の不備'));
  assert.match(reportBody('2026-11-12',saved),/室内にセット/);
 });

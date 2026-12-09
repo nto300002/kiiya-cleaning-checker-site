@@ -259,3 +259,20 @@ test("作業開始済みの実開始時刻は有効なISO時刻に修正でき�
   invalid.startedAt = "not-a-timestamp";
   assert.equal(cleanWork(invalid, started).startedAt, "2026-12-08T00:04:00.000Z");
 });
+
+test("休憩の片側入力と客室チェック未完了ラベルが日本語で報告を止める", () => {
+  const work = makeWork("担当職員");
+  work.startedAt = "2026-12-09T00:00:00.000Z";
+  work.staffNames = ["佐藤"];
+  work.roomCodes = ["203"];
+  work.rooms["203"] = { type: "checkout", adults: 2, children: 0, extraBedUsers: 0 };
+  work.roomAnswers["203"] = { type: "checkout", checks: {}, finalConfirmed: false };
+  work.breakAnswer = "yes";
+  work.breakStart = "12:00";
+  work.breakEnd = "";
+
+  const missing = missingForReport(work);
+  assert(missing.includes("休憩時刻"));
+  assert(missing.includes("203号室: 大人用スリッパ"));
+  assert(!missing.some(item => item.includes("adult_slippers")));
+});
